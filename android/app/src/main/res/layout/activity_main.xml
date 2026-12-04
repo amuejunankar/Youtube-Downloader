@@ -28,6 +28,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
+            android:id="@+id/contentColumn"
             android:paddingHorizontal="16dp"
             android:paddingTop="8dp"
             android:paddingBottom="28dp">
@@ -43,6 +44,7 @@
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.App.Card"
+                android:id="@+id/linkCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
 
@@ -56,6 +58,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/section_link"
+                        android:textAllCaps="true"
                         android:textAppearance="@style/TextAppearance.App.Section" />
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -146,6 +149,7 @@
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.App.Card"
+                android:id="@+id/optionsCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp">
@@ -160,6 +164,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/section_options"
+                        android:textAllCaps="true"
                         android:textAppearance="@style/TextAppearance.App.Section" />
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -194,6 +199,7 @@
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.App.Card"
+                android:id="@+id/downloadCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp">
@@ -208,6 +214,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/section_download"
+                        android:textAllCaps="true"
                         android:textAppearance="@style/TextAppearance.App.Section" />
 
                     <LinearLayout
@@ -241,7 +248,11 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="18dp"
                         android:max="100"
-                        android:visibility="invisible" />
+                        android:visibility="invisible"
+                        app:indicatorColor="?attr/colorPrimary"
+                        app:trackColor="?attr/colorSurfaceVariant"
+                        app:trackCornerRadius="4dp"
+                        app:trackThickness="6dp" />
 
                     <TextView
                         android:id="@+id/statusText"
@@ -257,6 +268,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:id="@+id/legalNote"
                 android:layout_marginTop="18dp"
                 android:gravity="center"
                 android:text="@string/legal_note"

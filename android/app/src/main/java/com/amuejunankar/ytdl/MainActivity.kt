@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         observeDownloads()
         requestNotificationPermissionIfNeeded()
         handleIntent(intent)
+        if (savedInstanceState == null) animateEntrance()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -138,7 +140,7 @@ class MainActivity : AppCompatActivity() {
             binding.analyzeButton.isEnabled = engineReady
 
             result.onSuccess { info ->
-                binding.videoCard.visibility = View.VISIBLE
+                revealVideoCard()
                 binding.titleText.text = info.title ?: info.fulltitle ?: ""
                 val duration = formatDuration(info.duration)
                 val uploader = info.uploader ?: ""
@@ -148,7 +150,7 @@ class MainActivity : AppCompatActivity() {
                 binding.statusText.text = getString(R.string.video_ready)
                 loadThumbnail(info.thumbnail)
             }.onFailure { error ->
-                binding.videoCard.visibility = View.GONE
+                hideVideoCard()
                 binding.statusText.text = getString(R.string.analysis_failed) + ": " + (error.message ?: "")
             }
         }
@@ -221,7 +223,11 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             val bitmap = withContext(Dispatchers.IO) { downloadBitmap(url) }
-            if (bitmap != null) binding.thumbnail.setImageBitmap(bitmap)
+            if (bitmap != null) {
+                binding.thumbnail.alpha = 0f
+                binding.thumbnail.setImageBitmap(bitmap)
+                binding.thumbnail.animate().alpha(1f).setDuration(220L).start()
+            }
         }
     }
 
@@ -260,20 +266,23 @@ class MainActivity : AppCompatActivity() {
 
                     when {
                         status.error != null -> {
-                            binding.progress.visibility = View.INVISIBLE
+                            showProgress(false)
                             binding.statusText.text = getString(R.string.failed) + ": " + status.error
                         }
                         status.finished -> {
-                            binding.progress.visibility = View.VISIBLE
+                            showProgress(true)
                             binding.progress.isIndeterminate = false
-                            binding.progress.setProgress(100)
+                            binding.progress.setProgressCompat(100, true)
                             binding.statusText.text = status.message
                         }
                         status.running -> {
-                            binding.progress.visibility = View.VISIBLE
+                            showProgress(true)
                             if (status.progress >= 0f) {
                                 binding.progress.isIndeterminate = false
-                                binding.progress.setProgress(status.progress.toInt().coerceIn(0, 100))
+                                binding.progress.setProgressCompat(
+                                    status.progress.toInt().coerceIn(0, 100),
+                                    true,
+                                )
                             } else {
                                 binding.progress.isIndeterminate = true
                             }
@@ -286,7 +295,7 @@ class MainActivity : AppCompatActivity() {
                             binding.statusText.text = (status.message + pct + eta).trim()
                         }
                         else -> {
-                            binding.progress.visibility = View.INVISIBLE
+                            showProgress(false)
                             if (status.message.isNotBlank()) binding.statusText.text = status.message
                         }
                     }
@@ -302,6 +311,81 @@ class MainActivity : AppCompatActivity() {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /** Fade and lift the sections in, one after another, when the app opens. */
+    private fun animateEntrance() {
+        val sections = listOf(
+            binding.engineStatus,
+            binding.linkCard,
+            binding.optionsCard,
+            binding.downloadCard,
+            binding.legalNote,
+        )
+        val lift = 24f * resources.displayMetrics.density
+        sections.forEachIndexed { index, view ->
+            view.alpha = 0f
+            view.translationY = lift
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(40L + index * 55L)
+                .setDuration(380L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+    }
+
+    /** Grow the video preview into place instead of snapping it on. */
+    private fun revealVideoCard() {
+        val card = binding.videoCard
+        if (card.visibility != View.VISIBLE) {
+            card.visibility = View.VISIBLE
+            card.alpha = 0f
+            card.translationY = 14f * resources.displayMetrics.density
+            card.scaleX = 0.97f
+            card.scaleY = 0.97f
+        }
+        card.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(280L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun hideVideoCard() {
+        val card = binding.videoCard
+        if (card.visibility != View.VISIBLE) return
+        card.animate()
+            .alpha(0f)
+            .translationY(-8f * resources.displayMetrics.density)
+            .setDuration(170L)
+            .withEndAction {
+                card.visibility = View.GONE
+                card.alpha = 1f
+                card.translationY = 0f
+            }
+            .start()
+    }
+
+    /** Fade the progress row in and out with the download. */
+    private fun showProgress(show: Boolean) {
+        val progress = binding.progress
+        if (show) {
+            if (progress.visibility != View.VISIBLE) {
+                progress.visibility = View.VISIBLE
+                progress.alpha = 0f
+            }
+            progress.animate().alpha(1f).setDuration(220L).start()
+        } else if (progress.visibility == View.VISIBLE) {
+            progress.animate().alpha(0f).setDuration(160L).withEndAction {
+                progress.visibility = View.INVISIBLE
+                progress.alpha = 1f
+            }.start()
         }
     }
 

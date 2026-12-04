@@ -19,8 +19,8 @@ android {
         applicationId = "com.amuejunankar.ytdl"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.3.7"
+        versionCode = 11
+        versionName = "1.3.8"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

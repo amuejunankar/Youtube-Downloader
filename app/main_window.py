@@ -21,7 +21,17 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QThread, QTimer, Slot
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPointF,
+    QObject,
+    QParallelAnimationGroup,
+    QPropertyAnimation,
+    Qt,
+    QThread,
+    QTimer,
+    Slot,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -41,6 +51,8 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -95,7 +107,10 @@ QWidget {
     font-size: 10pt;
     color: #101a2f;
 }
-#Root { background: #eef2fa; }
+#Root {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #f2f6ff, stop:0.45 #eef2fb, stop:1 #e9eefa);
+}
 #Content { background: transparent; }
 
 /* One background everywhere: no OS dark-mode black, no stark white gaps. */
@@ -144,7 +159,7 @@ QMenu::item { padding: 6px 24px 6px 20px; border-radius: 6px; color: #33415c; }
 QMenu::item:selected { background: #eef4ff; color: #1d4ed8; }
 QMenu::separator { height: 1px; background: #e9eef8; margin: 5px 8px; }
 
-QFrame#Card { background: #ffffff; border: 1px solid #e0e8f5; border-radius: 16px; }
+QFrame#Card { background: #ffffff; border: 1px solid #e3eaf8; border-radius: 18px; }
 QLabel#Hint { color: #6b7a93; }
 QLabel#HintError { color: #d92d20; }
 QLabel#HintOk { color: #0f7a5a; }
@@ -154,8 +169,8 @@ QLabel#Current { font-weight: 700; color: #0b1220; }
 QLineEdit {
     background: #ffffff;
     border: 1px solid #d7deec;
-    border-radius: 10px;
-    padding: 10px 12px;
+    border-radius: 12px;
+    padding: 11px 13px;
     min-height: 22px;
     color: #101a2f;
     selection-background-color: #dbe8ff;
@@ -167,8 +182,8 @@ QLineEdit:focus { border: 1px solid #3b6ff5; background: #fbfdff; }
 QComboBox {
     background: #ffffff;
     border: 1px solid #d7deec;
-    border-radius: 10px;
-    padding: 7px 10px;
+    border-radius: 12px;
+    padding: 8px 11px;
     min-height: 20px;
     color: #101a2f;
 }
@@ -190,23 +205,25 @@ QComboBox QAbstractItemView {
 QPushButton {
     background: #ffffff;
     border: 1px solid #d7deec;
-    border-radius: 10px;
-    padding: 8px 14px;
+    border-radius: 12px;
+    padding: 9px 15px;
     color: #33415c;
 }
 QPushButton:hover { background: #f6f9ff; border-color: #bcc9e2; }
 QPushButton:pressed { background: #eaf1ff; }
 QPushButton:disabled { color: #9aa8c2; border-color: #e6ecf7; background: #f6f9ff; }
 QPushButton#Primary {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4f8cff, stop:1 #2563eb);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 #4f8cff, stop:0.55 #4f6dff, stop:1 #7c3aed);
     color: #ffffff;
     border: 0;
-    border-radius: 10px;
+    border-radius: 12px;
     font-weight: 700;
-    padding: 10px 22px;
+    padding: 11px 24px;
 }
 QPushButton#Primary:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3f7fff, stop:1 #1d4ed8);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 #3f7fff, stop:0.55 #4361f5, stop:1 #6d28d9);
 }
 QPushButton#Primary:pressed { background: #1e40af; }
 QPushButton#Primary:disabled { background: #b9cdf7; color: #ffffff; }
@@ -228,7 +245,7 @@ QPushButton#Link:hover { color: #4f46e5; }
 QPushButton#Seg {
     background: #f2f6fe;
     border: 1px solid #e2eaf7;
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 7px 18px;
     color: #475569;
     font-weight: 600;
@@ -247,16 +264,16 @@ QPushButton#Seg:disabled { color: #a9b5cc; background: #f6f8fd; border-color: #e
 QProgressBar {
     border: 0;
     background: #e6edf9;
-    border-radius: 6px;
-    min-height: 12px;
-    max-height: 12px;
+    border-radius: 7px;
+    min-height: 14px;
+    max-height: 14px;
     text-align: center;
     color: transparent;
 }
 QProgressBar::chunk {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                                 stop:0 #4f8cff, stop:0.5 #2563eb, stop:1 #a855f7);
-    border-radius: 6px;
+    border-radius: 7px;
 }
 
 QTableWidget {
@@ -355,6 +372,144 @@ def apply_theme(app: QApplication) -> None:
     app.setStyle("Fusion")
     app.setPalette(build_palette())
     app.setStyleSheet(STYLESHEET)
+
+
+class PanelAnimator(QObject):
+    """Reveal or collapse a section smoothly instead of snapping the layout.
+
+    Qt stylesheets have no transitions, so a panel grows through its
+    ``maximumHeight`` while fading in with an opacity effect. Once an
+    animation settles the height cap is lifted again, so the section keeps
+    resizing with its content (a new playlist row, a longer error message).
+    """
+
+    DURATION = 230
+    FREE = 16777215  # QWIDGETSIZE_MAX
+
+    def __init__(self, widget: QWidget) -> None:
+        super().__init__(widget)
+        self.widget = widget
+        self._shown = False
+        self._min_height = 0
+
+        self._effect = QGraphicsOpacityEffect(widget)
+        self._effect.setOpacity(0.0)
+        widget.setGraphicsEffect(self._effect)
+
+        self._fade = QPropertyAnimation(self._effect, b"opacity", self)
+        self._grow = QPropertyAnimation(widget, b"maximumHeight", self)
+        for anim in (self._fade, self._grow):
+            anim.setDuration(self.DURATION)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._group = QParallelAnimationGroup(self)
+        self._group.addAnimation(self._fade)
+        self._group.addAnimation(self._grow)
+        self._group.finished.connect(self._settle)
+
+        widget.setMaximumHeight(0)
+        widget.setVisible(False)
+
+    def target_height(self) -> int:
+        """How tall the panel needs to be once it is fully shown."""
+        widget = self.widget
+        height = widget.sizeHint().height()
+        layout = widget.layout()
+        if layout is not None:
+            height = max(height, layout.sizeHint().height(), layout.minimumSize().height())
+        return max(height, 1)
+
+    def set_shown(self, show: bool, animate: bool = True) -> None:
+        if show == self._shown:
+            return
+        self._shown = show
+        self._group.stop()
+        self._min_height = self.widget.minimumHeight()
+        # A child's minimum height would otherwise win over the collapse.
+        self.widget.setMinimumHeight(0)
+
+        if show:
+            self.widget.setMaximumHeight(0)
+            self._effect.setOpacity(0.0)
+            self._effect.setEnabled(True)
+            self.widget.setVisible(True)
+            if not animate:
+                self._effect.setOpacity(1.0)
+                self._effect.setEnabled(False)
+                self.widget.setMaximumHeight(self.FREE)
+                self.widget.setMinimumHeight(self._min_height)
+                return
+            self._fade.setStartValue(0.0)
+            self._fade.setEndValue(1.0)
+            self._grow.setStartValue(0)
+            self._grow.setEndValue(self.target_height())
+        else:
+            if not self.widget.isVisible():
+                self.widget.setMaximumHeight(0)
+                return
+            if not animate:
+                self.widget.setVisible(False)
+                self.widget.setMaximumHeight(0)
+                self._effect.setOpacity(0.0)
+                self.widget.setMinimumHeight(self._min_height)
+                return
+            self._effect.setEnabled(True)
+            self._fade.setStartValue(self._effect.opacity())
+            self._fade.setEndValue(0.0)
+            self._grow.setStartValue(self.widget.height())
+            self._grow.setEndValue(0)
+
+        self._group.start()
+
+    def _settle(self) -> None:
+        if self._shown:
+            # Leaving the effect switched on caches the panel's pixels, which
+            # then fail to repaint when the layout around them changes.
+            self._effect.setEnabled(False)
+            self.widget.setMaximumHeight(self.FREE)
+        else:
+            self.widget.setVisible(False)
+            self.widget.setMaximumHeight(0)
+            self._effect.setOpacity(0.0)
+        self.widget.setMinimumHeight(self._min_height)
+
+
+class ElevatedCard(QFrame):
+    """The main card, which lifts on hover like a modern surface."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setBlurRadius(16)
+        self._shadow.setOffset(0, 4)
+        self._shadow.setColor(QColor(22, 44, 92, 34))
+        self.setGraphicsEffect(self._shadow)
+
+        self._blur = QPropertyAnimation(self._shadow, b"blurRadius", self)
+        self._blur.setDuration(220)
+        self._blur.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._offset = QPropertyAnimation(self._shadow, b"offset", self)
+        self._offset.setDuration(220)
+        self._offset.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def _animate_shadow(self, blur: float, offset: float) -> None:
+        self._blur.stop()
+        self._blur.setStartValue(self._shadow.blurRadius())
+        self._blur.setEndValue(blur)
+        self._blur.start()
+        self._offset.stop()
+        self._offset.setStartValue(self._shadow.offset())
+        self._offset.setEndValue(QPointF(0, offset))
+        self._offset.start()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._animate_shadow(30, 10)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._animate_shadow(16, 4)
+        super().leaveEvent(event)
 
 
 class DetailsDialog(QDialog):
@@ -618,8 +773,7 @@ class MainWindow(QMainWindow):
         body.setContentsMargins(22, 20, 22, 18)
         body.setSpacing(10)
 
-        card = QFrame()
-        card.setObjectName("Card")
+        card = ElevatedCard()
         card_lay = QVBoxLayout(card)
         card_lay.setContentsMargins(18, 16, 18, 16)
         card_lay.setSpacing(11)
@@ -817,6 +971,15 @@ class MainWindow(QMainWindow):
                     self.btn_all, self.btn_none, self.btn_log, self.btn_playlist_all):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
+        self._more_anim = PanelAnimator(self.more_panel)
+        self._playlist_anim = PanelAnimator(self.playlist_panel)
+        self._progress_anim = PanelAnimator(self.progress_panel)
+        self._log_anim = PanelAnimator(self.log_view)
+
+        self._bar_anim = QPropertyAnimation(self.bar_current, b"value", self)
+        self._bar_anim.setDuration(260)
+        self._bar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
         self._update_saved_label()
         self._update_button_states()
 
@@ -825,13 +988,24 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     @Slot(bool)
     def _on_toggle_more(self, checked: bool) -> None:
-        self.more_panel.setVisible(checked)
+        self._more_anim.set_shown(checked)
         self.btn_more.setText("Hide options" if checked else "More options")
 
     @Slot(bool)
     def _on_toggle_log(self, checked: bool) -> None:
-        self.log_view.setVisible(checked)
+        self._log_anim.set_shown(checked)
         self.btn_log.setText("Hide details" if checked else "Show details")
+
+    def _set_bar(self, value: int) -> None:
+        """Ease the progress bar to a new value instead of jumping to it."""
+        value = max(0, min(1000, int(value)))
+        if not self.isVisible():
+            self.bar_current.setValue(value)
+            return
+        self._bar_anim.stop()
+        self._bar_anim.setStartValue(self.bar_current.value())
+        self._bar_anim.setEndValue(value)
+        self._bar_anim.start()
 
     def _update_saved_label(self) -> None:
         path = self.output_edit_path()
@@ -1216,7 +1390,7 @@ class MainWindow(QMainWindow):
             self.playlist_table.setItem(row, COL_STATUS, status)
 
         has_entries = bool(entries)
-        self.playlist_panel.setVisible(has_entries)
+        self._playlist_anim.set_shown(has_entries)
         self.lbl_playlist.setText(f"{len(entries)} videos")
         for btn in (self.btn_all, self.btn_none):
             btn.setEnabled(has_entries)
@@ -1418,10 +1592,10 @@ class MainWindow(QMainWindow):
         self._total_tasks = len(tasks)
         self._finished_tasks = 0
         self._counts = {"completed": 0, "skipped": 0, "failed": 0, "cancelled": 0}
-        self.bar_current.setValue(0)
+        self._set_bar(0)
         self.lbl_current.setText("Starting…")
         self.lbl_stats.setText("")
-        self.progress_panel.setVisible(True)
+        self._progress_anim.set_shown(True)
         self._log("=" * 60)
         self._log(f"Starting download: {self._total_tasks} item(s), quality "
                   f"'{quality}', output '{output_dir}'")
@@ -1449,7 +1623,7 @@ class MainWindow(QMainWindow):
         if payload.get("title"):
             self.lbl_current.setText(payload["title"])
         if percent is not None:
-            self.bar_current.setValue(int(max(0.0, min(1.0, percent)) * 1000))
+            self._set_bar(int(max(0.0, min(1.0, percent)) * 1000))
         parts = []
         downloaded = payload.get("downloaded_bytes") or 0
         total = payload.get("total_bytes")
@@ -1478,7 +1652,7 @@ class MainWindow(QMainWindow):
         self._finished_tasks += 1
         self._update_row_status(result)
         if self._total_tasks:
-            self.bar_current.setValue(int(self._finished_tasks / self._total_tasks * 1000))
+            self._set_bar(int(self._finished_tasks / self._total_tasks * 1000))
 
     def _update_row_status(self, result: Dict[str, Any]) -> None:
         index = result.get("index")
@@ -1521,7 +1695,7 @@ class MainWindow(QMainWindow):
         text = ", ".join(parts) or "Nothing downloaded"
         self._set_hint(f"{text}  •  {human_duration(elapsed)}", "HintError" if failed else "HintOk")
         self.lbl_current.setText("Finished")
-        self.bar_current.setValue(1000)
+        self._set_bar(1000)
         self.lbl_stats.setText("")
         self._log("-" * 60)
         self._log(f"Summary: {completed} completed, {skipped} skipped, "
@@ -1578,6 +1752,25 @@ class MainWindow(QMainWindow):
         from datetime import datetime
         stamp = datetime.now().strftime("%H:%M:%S")
         self.log_view.appendPlainText(f"[{stamp}] {message}")
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        if getattr(self, "_intro_played", False):
+            return
+        self._intro_played = True
+        central = self.centralWidget()
+        if central is None:
+            return
+        effect = QGraphicsOpacityEffect(central)
+        central.setGraphicsEffect(effect)
+        intro = QPropertyAnimation(effect, b"opacity", self)
+        intro.setDuration(300)
+        intro.setStartValue(0.0)
+        intro.setEndValue(1.0)
+        intro.setEasingCurve(QEasingCurve.Type.OutCubic)
+        intro.finished.connect(lambda: central.setGraphicsEffect(None))
+        self._intro_anim = intro
+        intro.start()
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if self._dl_thread is not None:
