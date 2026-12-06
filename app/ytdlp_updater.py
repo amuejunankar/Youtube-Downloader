@@ -611,7 +611,8 @@ def update_once(
             "available": True,
             "message": (
                 f"yt-dlp {latest} is available, but {latest} was rolled back earlier. "
-                "Install it from Help ▸ Check for yt-dlp update… if you want to try again."
+                "Install it from Settings ▸ Engine ▸ yt-dlp ▸ Check now if you "
+                "want to try again."
             ),
         }
 

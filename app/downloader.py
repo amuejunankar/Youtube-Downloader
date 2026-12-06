@@ -1209,8 +1209,8 @@ def _friendly_error(exc: Exception) -> str:
             "FFmpeg could not finish the download (it handles merging video "
             "with audio and MP3 conversion). The app will retry with a "
             "single-file format that needs no FFmpeg. If this keeps "
-            "happening, point File ▸ Set FFmpeg location… at a working "
-            "FFmpeg folder."
+            "happening, point Settings ▸ Engine ▸ FFmpeg ▸ Set location… at "
+            "a working FFmpeg folder."
         )
     if "requested format is not available" in low or "no video formats found" in low:
         return ("YouTube did not offer a downloadable format for this video. "
