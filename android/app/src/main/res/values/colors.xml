@@ -1,24 +1,30 @@
 <resources>
     <!-- Brand -->
-    <color name="brand">#2563EB</color>
-    <color name="brand_dark">#1E40AF</color>
-    <color name="brand_accent">#7C3AED</color>
-    <color name="brand_container">#DBEAFE</color>
-    <color name="on_brand_container">#1E3A8A</color>
+    <color name="brand">#6D4AFF</color>
+    <color name="brand_dark">#5A36E0</color>
+    <color name="brand_accent">#A13BE0</color>
+    <color name="brand_container">#EDE7FF</color>
+    <color name="on_brand_container">#3A1FA8</color>
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
+    <color name="record_red">#FF2D55</color>
+    <color name="record_red_dark">#C81E8C</color>
 
     <!-- Surfaces -->
-    <color name="surface">#F6F8FE</color>
+    <color name="surface">#F3F1FB</color>
     <color name="surface_container">#FFFFFF</color>
     <color name="surface_container_low">#FFFFFF</color>
-    <color name="surface_container_high">#EEF3FE</color>
-    <color name="surface_container_highest">#E4EBF9</color>
-    <color name="surface_variant">#E6ECF8</color>
+    <color name="surface_container_high">#F6F3FF</color>
+    <color name="surface_container_highest">#ECE7FB</color>
+    <color name="surface_variant">#E8E3F7</color>
+    <color name="hero_top">#2B1B5A</color>
+    <color name="hero_bottom">#7A3DDA</color>
 
     <!-- Content -->
-    <color name="on_surface">#101A2F</color>
-    <color name="on_surface_variant">#55637E</color>
-    <color name="outline">#94A3BE</color>
-    <color name="outline_variant">#DCE4F2</color>
+    <color name="on_surface">#151234</color>
+    <color name="on_surface_variant">#615B87</color>
+    <color name="outline">#8C86AC</color>
+    <color name="outline_variant">#E3DEF6</color>
+    <color name="success">#0E9F6E</color>
+    <color name="danger">#D92D58</color>
 </resources>

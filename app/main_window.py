@@ -1,14 +1,12 @@
 """PySide6 main window for the YouTube Downloader.
 
-The window is deliberately minimal: one column, one primary action.
+The window is a five-page app behind a permanent sidebar:
 
-    [ link                                                     ] [Paste] [Download]
-    [Video] [MP3]   Quality ▾                      More options
-    Saved to  C:\\Users\\you\\Downloads\\YouTube   Change   Open
-
-Pressing **Download** analyzes the link automatically (no separate Analyze
-step) and then downloads it. Playlist links reveal a checklist; the same
-Download button then downloads the ticked videos.
+    Home        hero, link field, format/quality, playlist checklist
+    Downloads   live queue with per-item progress
+    History     past downloads with search
+    Settings    defaults, appearance, engine details
+    About       version, links, legal note
 
 All network work happens in worker threads; every widget update here runs on
 the GUI thread because it is triggered from Qt signals.
@@ -27,20 +25,21 @@ from PySide6.QtCore import (
     QObject,
     QParallelAnimationGroup,
     QPropertyAnimation,
+    QRectF,
     Qt,
     QThread,
     QTimer,
+    Signal,
     Slot,
 )
 from PySide6.QtGui import (
-    QAction,
     QColor,
+    QFont,
     QIcon,
     QLinearGradient,
-    QPalette,
     QPainter,
+    QPalette,
     QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -63,7 +62,8 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QStyle,
+    QSizePolicy,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -85,7 +85,10 @@ from .format_service import (
     available_quality_options,
     default_quality_options,
 )
+from .history import HistoryStore
+from .icons import draw_icon, icon
 from .settings import Settings
+from .theme import apply_theme, current_theme, stylesheet, play_logo, play_logo_icon, tokens
 from .utils import (
     FFmpegStatus,
     classify_url,
@@ -97,291 +100,40 @@ from .utils import (
     normalize_url,
     validate_url,
 )
+from .widgets import (
+    Card,
+    Divider,
+    DownloadRow,
+    GradientText,
+    HeroArt,
+    HistoryRow,
+    IconButton,
+    LogoBadge,
+    NavButton,
+    PageHeader,
+    Pill,
+    SearchInput,
+    SegmentedControl,
+    ThumbTile,
+    ToggleSwitch,
+    Wordmark,
+    _c,
+)
 from .workers import AnalyzeWorker, DownloadWorker, YtdlpUpdateWorker
 
 COL_CHECK, COL_INDEX, COL_TITLE, COL_DURATION, COL_STATUS = range(5)
 
-STYLESHEET = """
-QWidget {
-    font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", sans-serif;
-    font-size: 10pt;
-    color: #101a2f;
-}
-#Root {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0 #f2f6ff, stop:0.45 #eef2fb, stop:1 #e9eefa);
-}
-#Content { background: transparent; }
-
-/* One background everywhere: no OS dark-mode black, no stark white gaps. */
-QMainWindow, QDialog { background: #eef2fa; }
-QMessageBox { background: #f6f9ff; }
-QMessageBox QLabel { color: #101a2f; background: transparent; }
-QMessageBox QLabel#qt_msgbox_label { color: #101a2f; }
-QMessageBox QLabel#qt_msgbox_informativelabel { color: #475569; font-size: 9pt; }
-QMessageBox QPushButton { min-width: 78px; }
-
-/* DetailsDialog: painted light background, explicit text colours. */
-#DlgHeadline { color: #0b1220; font-size: 12pt; font-weight: 800; }
-#DlgMessage { color: #33415c; }
-#DlgHint { color: #6b7a93; font-size: 9pt; }
-QPushButton#DlgOk {
-    background: #2563eb;
-    color: #ffffff;
-    border: 0;
-    border-radius: 8px;
-    padding: 8px 22px;
-    font-weight: 700;
-}
-QPushButton#DlgOk:hover { background: #1d4ed8; }
-QPushButton#DlgOk:pressed { background: #1e40af; }
-QLabel { background: transparent; }
-QScrollArea { background: transparent; border: 0; }
-QScrollArea > QWidget > QWidget { background: transparent; }
-QAbstractScrollArea::corner { background: transparent; }
-QTableWidget QTableCornerButton::section { background: #f5f8ff; border: 0; }
-#AccentBar {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                                stop:0 #4f8cff, stop:0.55 #2563eb, stop:1 #a855f7);
-}
-#Header {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #f6f9ff);
-    border-bottom: 1px solid #dfe7f4;
-}
-#AppTitle { font-size: 14pt; font-weight: 800; color: #0b1220; }
-#AppSubtitle { color: #6b7a93; font-size: 9pt; }
-
-QMenuBar { background: #ffffff; border-bottom: 1px solid #e6ecf7; padding: 2px 6px; }
-QMenuBar::item { background: transparent; padding: 5px 9px; border-radius: 6px; color: #33415c; }
-QMenuBar::item:selected { background: #eaf1ff; color: #1d4ed8; }
-QMenu { background: #ffffff; border: 1px solid #dfe7f4; border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 6px 24px 6px 20px; border-radius: 6px; color: #33415c; }
-QMenu::item:selected { background: #eef4ff; color: #1d4ed8; }
-QMenu::separator { height: 1px; background: #e9eef8; margin: 5px 8px; }
-
-QFrame#Card { background: #ffffff; border: 1px solid #e3eaf8; border-radius: 18px; }
-QLabel#Hint { color: #6b7a93; }
-QLabel#HintError { color: #d92d20; }
-QLabel#HintOk { color: #0f7a5a; }
-QLabel#Section { color: #475569; font-weight: 600; }
-QLabel#Current { font-weight: 700; color: #0b1220; }
-
-QLineEdit {
-    background: #ffffff;
-    border: 1px solid #d7deec;
-    border-radius: 12px;
-    padding: 11px 13px;
-    min-height: 22px;
-    color: #101a2f;
-    selection-background-color: #dbe8ff;
-    selection-color: #0b1220;
-}
-QLineEdit:hover { border-color: #bcc9e2; }
-QLineEdit:focus { border: 1px solid #3b6ff5; background: #fbfdff; }
-
-QComboBox {
-    background: #ffffff;
-    border: 1px solid #d7deec;
-    border-radius: 12px;
-    padding: 8px 11px;
-    min-height: 20px;
-    color: #101a2f;
-}
-QComboBox:hover { border-color: #bcc9e2; }
-QComboBox:focus { border: 1px solid #3b6ff5; }
-QComboBox:disabled { background: #f4f7fd; color: #9aa8c2; }
-QComboBox::drop-down { border: 0; width: 26px; }
-QComboBox QAbstractItemView {
-    border: 1px solid #dfe7f4;
-    border-radius: 10px;
-    background: #ffffff;
-    color: #101a2f;
-    selection-background-color: #eaf1ff;
-    selection-color: #1d4ed8;
-    padding: 4px;
-    outline: 0;
-}
-
-QPushButton {
-    background: #ffffff;
-    border: 1px solid #d7deec;
-    border-radius: 12px;
-    padding: 9px 15px;
-    color: #33415c;
-}
-QPushButton:hover { background: #f6f9ff; border-color: #bcc9e2; }
-QPushButton:pressed { background: #eaf1ff; }
-QPushButton:disabled { color: #9aa8c2; border-color: #e6ecf7; background: #f6f9ff; }
-QPushButton#Primary {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 #4f8cff, stop:0.55 #4f6dff, stop:1 #7c3aed);
-    color: #ffffff;
-    border: 0;
-    border-radius: 12px;
-    font-weight: 700;
-    padding: 11px 24px;
-}
-QPushButton#Primary:hover {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 #3f7fff, stop:0.55 #4361f5, stop:1 #6d28d9);
-}
-QPushButton#Primary:pressed { background: #1e40af; }
-QPushButton#Primary:disabled { background: #b9cdf7; color: #ffffff; }
-QPushButton#Flat {
-    border: 0;
-    background: transparent;
-    color: #475569;
-    padding: 7px 10px;
-}
-QPushButton#Flat:hover { background: #eaf1ff; color: #1d4ed8; border-radius: 9px; }
-QPushButton#Link {
-    border: 0;
-    background: transparent;
-    color: #2563eb;
-    padding: 4px 6px;
-    font-weight: 600;
-}
-QPushButton#Link:hover { color: #4f46e5; }
-QPushButton#Seg {
-    background: #f2f6fe;
-    border: 1px solid #e2eaf7;
-    border-radius: 12px;
-    padding: 7px 18px;
-    color: #475569;
-    font-weight: 600;
-}
-QPushButton#Seg:hover { background: #eaf1ff; border-color: #cddcf5; }
-QPushButton#Seg:checked {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:1 #4f46e5);
-    color: #ffffff;
-    border-color: #3b5bdb;
-}
-QPushButton#Seg:checked:hover {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1d4ed8, stop:1 #4338ca);
-}
-QPushButton#Seg:disabled { color: #a9b5cc; background: #f6f8fd; border-color: #edf2fb; }
-
-QProgressBar {
-    border: 0;
-    background: #e6edf9;
-    border-radius: 7px;
-    min-height: 14px;
-    max-height: 14px;
-    text-align: center;
-    color: transparent;
-}
-QProgressBar::chunk {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                                stop:0 #4f8cff, stop:0.5 #2563eb, stop:1 #a855f7);
-    border-radius: 7px;
-}
-
-QTableWidget {
-    background: #ffffff;
-    border: 1px solid #e0e8f5;
-    border-radius: 12px;
-    gridline-color: transparent;
-    selection-background-color: #eef4ff;
-    selection-color: #0b1220;
-    outline: 0;
-}
-QTableWidget::item { padding: 4px 6px; border-bottom: 1px solid #f2f6fd; }
-QHeaderView::section {
-    background: #f5f8ff;
-    border: 0;
-    border-bottom: 1px solid #e0e8f5;
-    padding: 7px 6px;
-    color: #6b7a93;
-    font-weight: 700;
-    font-size: 8.5pt;
-}
-
-QCheckBox { color: #475569; spacing: 8px; }
-
-QPlainTextEdit {
-    background: #0b1220;
-    color: #cfdcf3;
-    border: 1px solid #1b2a44;
-    border-radius: 12px;
-    padding: 10px;
-    selection-background-color: #2a3f63;
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 9pt;
-}
-
-QStatusBar { background: #ffffff; border-top: 1px solid #e0e8f5; color: #6b7a93; }
-QStatusBar::item { border: 0; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: #c3cee2; border-radius: 5px; min-height: 24px; }
-QScrollBar::handle:vertical:hover { background: #a9b8d4; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
-QScrollBar::handle:horizontal { background: #c3cee2; border-radius: 5px; min-width: 24px; }
-QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
-QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-
-QToolTip {
-    background: #0b1220;
-    color: #f4f8ff;
-    border: 1px solid #26344f;
-    border-radius: 6px;
-    padding: 6px 8px;
-}
-"""
-
-
-def build_palette() -> QPalette:
-    """Return the app-wide light palette used by every widget and dialog."""
-    palette = QPalette()
-    window = QColor("#eef2fa")
-    base = QColor("#ffffff")
-    text = QColor("#101a2f")
-    palette.setColor(QPalette.ColorRole.Window, window)
-    palette.setColor(QPalette.ColorRole.WindowText, text)
-    palette.setColor(QPalette.ColorRole.Base, base)
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#f6f9ff"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#0b1220"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#f4f8ff"))
-    palette.setColor(QPalette.ColorRole.Text, text)
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#93a1b8"))
-    palette.setColor(QPalette.ColorRole.Button, base)
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#33415c"))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor("#d92d20"))
-    palette.setColor(QPalette.ColorRole.Link, QColor("#2563eb"))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-    muted = QColor("#9aa8c2")
-    for role in (
-        QPalette.ColorRole.WindowText,
-        QPalette.ColorRole.Text,
-        QPalette.ColorRole.ButtonText,
-        QPalette.ColorRole.PlaceholderText,
-    ):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, muted)
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button, QColor("#f6f9ff"))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base, QColor("#f6f9ff"))
-    return palette
-
-
-def apply_theme(app: QApplication) -> None:
-    """Apply one consistent theme, independent of the OS light/dark setting.
-
-    Without this the widgets that QSS does not cover (menus, message boxes,
-    tooltips, scroll areas) inherit the system palette, which is why parts of
-    the window could look black on a dark-themed Windows install.
-    """
-    app.setStyle("Fusion")
-    app.setPalette(build_palette())
-    app.setStyleSheet(STYLESHEET)
+NAV_ITEMS = [
+    ("home", "Home"),
+    ("download", "Downloads"),
+    ("clock", "History"),
+    ("settings", "Settings"),
+    ("info", "About"),
+]
 
 
 class PanelAnimator(QObject):
-    """Reveal or collapse a section smoothly instead of snapping the layout.
-
-    Qt stylesheets have no transitions, so a panel grows through its
-    ``maximumHeight`` while fading in with an opacity effect. Once an
-    animation settles the height cap is lifted again, so the section keeps
-    resizing with its content (a new playlist row, a longer error message).
-    """
+    """Reveal or collapse a section smoothly instead of snapping the layout."""
 
     DURATION = 230
     FREE = 16777215  # QWIDGETSIZE_MAX
@@ -411,7 +163,6 @@ class PanelAnimator(QObject):
         widget.setVisible(False)
 
     def target_height(self) -> int:
-        """How tall the panel needs to be once it is fully shown."""
         widget = self.widget
         height = widget.sizeHint().height()
         layout = widget.layout()
@@ -425,7 +176,6 @@ class PanelAnimator(QObject):
         self._shown = show
         self._group.stop()
         self._min_height = self.widget.minimumHeight()
-        # A child's minimum height would otherwise win over the collapse.
         self.widget.setMinimumHeight(0)
 
         if show:
@@ -463,8 +213,8 @@ class PanelAnimator(QObject):
 
     def _settle(self) -> None:
         if self._shown:
-            # Leaving the effect switched on caches the panel's pixels, which
-            # then fail to repaint when the layout around them changes.
+            # A lingering effect caches the panel's pixels, which then fail to
+            # repaint when the layout around them changes.
             self._effect.setEnabled(False)
             self.widget.setMaximumHeight(self.FREE)
         else:
@@ -474,55 +224,8 @@ class PanelAnimator(QObject):
         self.widget.setMinimumHeight(self._min_height)
 
 
-class ElevatedCard(QFrame):
-    """The main card, which lifts on hover like a modern surface."""
-
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("Card")
-        self._shadow = QGraphicsDropShadowEffect(self)
-        self._shadow.setBlurRadius(16)
-        self._shadow.setOffset(0, 4)
-        self._shadow.setColor(QColor(22, 44, 92, 34))
-        self.setGraphicsEffect(self._shadow)
-
-        self._blur = QPropertyAnimation(self._shadow, b"blurRadius", self)
-        self._blur.setDuration(220)
-        self._blur.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._offset = QPropertyAnimation(self._shadow, b"offset", self)
-        self._offset.setDuration(220)
-        self._offset.setEasingCurve(QEasingCurve.Type.OutCubic)
-
-    def _animate_shadow(self, blur: float, offset: float) -> None:
-        self._blur.stop()
-        self._blur.setStartValue(self._shadow.blurRadius())
-        self._blur.setEndValue(blur)
-        self._blur.start()
-        self._offset.stop()
-        self._offset.setStartValue(self._shadow.offset())
-        self._offset.setEndValue(QPointF(0, offset))
-        self._offset.start()
-
-    def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
-        self._animate_shadow(30, 10)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
-        self._animate_shadow(16, 4)
-        super().leaveEvent(event)
-
-
 class DetailsDialog(QDialog):
-    """An always-readable message dialog.
-
-    ``QMessageBox`` takes its frame and background from the platform style, so
-    on a dark Windows theme its body could come out dark while the app's
-    stylesheet still forced near-black text: the message was there but
-    invisible. This dialog paints its own light background and sets an
-    explicit colour on every label, so a download failure is always legible.
-    """
-
-    BACKGROUND = QColor("#f6f9ff")
+    """A themed message dialog that stays readable in both colour schemes."""
 
     def __init__(
         self,
@@ -533,31 +236,33 @@ class DetailsDialog(QDialog):
         hint: str = "",
     ) -> None:
         super().__init__(parent)
+        data = tokens()
         self.setWindowTitle(APP_NAME)
         self.setModal(True)
         self.setAutoFillBackground(True)
-        self.setMinimumWidth(460)
-        self.setMaximumWidth(620)
+        self.setMinimumWidth(470)
+        self.setMaximumWidth(640)
 
         palette = self.palette()
-        palette.setColor(QPalette.ColorRole.Window, self.BACKGROUND)
-        palette.setColor(QPalette.ColorRole.WindowText, QColor("#101a2f"))
+        palette.setColor(QPalette.ColorRole.Window, QColor(data["card"]))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(data["text"]))
         self.setPalette(palette)
 
-        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
-
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(12)
 
         head = QHBoxLayout()
-        head.setSpacing(10)
-        if not icon.isNull():
-            glyph = QLabel()
-            glyph.setPixmap(icon.pixmap(28, 28))
-            glyph.setFixedSize(30, 30)
-            glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            head.addWidget(glyph, 0, Qt.AlignmentFlag.AlignTop)
+        head.setSpacing(12)
+        glyph = QLabel("!")
+        glyph.setObjectName("DialogGlyph")
+        font = QFont(glyph.font())
+        font.setPointSizeF(20)
+        font.setWeight(QFont.Weight.Black)
+        glyph.setFont(font)
+        glyph.setFixedSize(30, 30)
+        glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        head.addWidget(glyph, 0, Qt.AlignmentFlag.AlignTop)
         headline_label = QLabel(headline)
         headline_label.setObjectName("DlgHeadline")
         headline_label.setWordWrap(True)
@@ -586,7 +291,6 @@ class DetailsDialog(QDialog):
         ok = QPushButton("OK")
         ok.setObjectName("DlgOk")
         ok.setDefault(True)
-        ok.setAutoDefault(True)
         ok.clicked.connect(self.accept)
         buttons.addWidget(ok)
         layout.addLayout(buttons)
@@ -595,9 +299,8 @@ class DetailsDialog(QDialog):
         self._message = message
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
-        """Fill the window with the light background, whatever the OS theme."""
         painter = QPainter(self)
-        painter.fillRect(self.rect(), self.BACKGROUND)
+        painter.fillRect(self.rect(), QColor(tokens()["card"]))
         painter.end()
 
 
@@ -618,9 +321,119 @@ def failure_report(summary: Dict[str, Any]) -> tuple[str, str, str]:
     if completed:
         hint_parts.append(f"{completed} downloaded successfully.")
     hint_parts.append("Pressing Download again retries the failed items.")
-    hint_parts.append("File ▸ Open logs folder keeps the full yt-dlp log.")
+    hint_parts.append("Settings ▸ Open logs folder keeps the full yt-dlp log.")
     message = "\n\n".join(lines) or "The download did not produce a file."
     return headline, message, " ".join(hint_parts)
+
+
+class Sidebar(QFrame):
+    """Permanent navigation rail with the brand, page links and a theme switch."""
+
+    navigate = Signal(int)
+    theme_toggled = Signal(bool)  # True = dark
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Sidebar")
+        self.setFixedWidth(236)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 22, 16, 18)
+        lay.setSpacing(4)
+
+        brand = QHBoxLayout()
+        brand.setSpacing(11)
+        brand.setContentsMargins(6, 0, 0, 0)
+        brand.addWidget(LogoBadge(42))
+        brand.addWidget(Wordmark())
+        brand.addStretch(1)
+        lay.addLayout(brand)
+        lay.addSpacing(26)
+
+        self.buttons: List[NavButton] = []
+        for icon_name, text in NAV_ITEMS:
+            btn = NavButton(icon_name, text)
+            btn.clicked.connect(lambda _=False, b=btn: self._click(b))
+            self.buttons.append(btn)
+            lay.addWidget(btn)
+            lay.addSpacing(2)
+
+        lay.addStretch(1)
+
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("StatusLabel")
+        self.status_label.setWordWrap(True)
+        lay.addWidget(self.status_label)
+        lay.addSpacing(8)
+
+        self.theme_row = QWidget()
+        theme_lay = QHBoxLayout(self.theme_row)
+        theme_lay.setContentsMargins(6, 0, 6, 0)
+        theme_lay.setSpacing(8)
+        self.sun = QLabel()
+        self.sun.setPixmap(icon("sun", tokens()["muted"], 15).pixmap(15, 15))
+        self.switch = ToggleSwitch()
+        self.switch.setToolTip("Switch between the dark and light look")
+        self.moon = QLabel()
+        self.moon.setPixmap(icon("moon", "#FFFFFF", 15).pixmap(15, 15))
+        theme_lay.addWidget(self.sun)
+        theme_lay.addWidget(self.switch)
+        theme_lay.addWidget(self.moon)
+        theme_lay.addStretch(1)
+        lay.addWidget(self.theme_row)
+        lay.addSpacing(10)
+
+        self.version = QLabel(f"v{__version__}")
+        self.version.setObjectName("VersionLabel")
+        version_row = QHBoxLayout()
+        version_row.setContentsMargins(6, 0, 0, 0)
+        version_row.addWidget(self.version)
+        version_row.addStretch(1)
+        lay.addLayout(version_row)
+
+        self.switch.toggled.connect(self.theme_toggled.emit)
+        self.set_active(0)
+
+    def _click(self, button: NavButton) -> None:
+        try:
+            index = self.buttons.index(button)
+        except ValueError:
+            return
+        self.set_active(index)
+        self.navigate.emit(index)
+
+    def set_active(self, index: int) -> None:
+        for i, btn in enumerate(self.buttons):
+            btn.set_active(i == index)
+
+    def set_dark(self, dark: bool) -> None:
+        self.switch.set_checked_silently(dark)
+
+    def set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+
+
+def _setting_row(label: str, control: QWidget, hint: str = "") -> QWidget:
+    """One row in a settings card: label (+ hint) on the left, control right."""
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 7, 0, 7)
+    lay.setSpacing(16)
+    texts = QVBoxLayout()
+    texts.setSpacing(1)
+    title = QLabel(label)
+    font = title.font()
+    font.setWeight(QFont.Weight.DemiBold)
+    title.setFont(font)
+    texts.addWidget(title)
+    if hint:
+        sub = QLabel(hint)
+        sub.setObjectName("RowMeta")
+        sub.setWordWrap(True)
+        texts.addWidget(sub)
+    lay.addLayout(texts, 1)
+    lay.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+    return row
 
 
 class MainWindow(QMainWindow):
@@ -630,6 +443,7 @@ class MainWindow(QMainWindow):
         self.ffmpeg: FFmpegStatus = ffmpeg or detect_ffmpeg(
             self.settings.get("ffmpeg_location") or None
         )
+        self._history = HistoryStore(self.settings.path.parent / "history.json")
 
         self._analysis: Optional[Dict[str, Any]] = None
         self._analysis_url: str = ""
@@ -650,206 +464,157 @@ class MainWindow(QMainWindow):
         self._total_tasks = 0
         self._finished_tasks = 0
         self._counts = {"completed": 0, "skipped": 0, "failed": 0, "cancelled": 0}
+        self._download_rows: List[DownloadRow] = []
+        self._row_by_key: Dict[str, DownloadRow] = {}
 
         self.setWindowTitle(f"{APP_NAME} v{__version__}")
-        self.setWindowIcon(QIcon(self._make_logo_pixmap(64)))
-        self.resize(760, 480)
-        self.setMinimumSize(640, 400)
+        self.setWindowIcon(play_logo_icon(64))
+        self.resize(1220, 800)
+        self.setMinimumSize(1020, 680)
 
-        self._build_menu()
         self._build_ui()
         self._apply_settings()
         self._check_ffmpeg(initial=True)
-        # Check PyPI for a newer yt-dlp once the window is up; silent unless it
-        # installs something.
         QTimer.singleShot(1200, self._auto_update_ytdlp)
 
     # ------------------------------------------------------------------ #
     # UI construction
     # ------------------------------------------------------------------ #
-    def _build_menu(self) -> None:
-        file_menu = self.menuBar().addMenu("&File")
-
-        act_folder = QAction("Change download folder…", self)
-        act_folder.triggered.connect(self._on_browse)
-        file_menu.addAction(act_folder)
-
-        act_ffmpeg = QAction("Set FFmpeg location…", self)
-        act_ffmpeg.triggered.connect(self._choose_ffmpeg_location)
-        file_menu.addAction(act_ffmpeg)
-
-        act_logs = QAction("Open logs folder", self)
-        act_logs.triggered.connect(self._open_logs_folder)
-        file_menu.addAction(act_logs)
-
-        file_menu.addSeparator()
-        act_exit = QAction("Exit", self)
-        act_exit.triggered.connect(self.close)
-        file_menu.addAction(act_exit)
-
-        help_menu = self.menuBar().addMenu("&Help")
-        self.act_ytdlp_update = QAction("Check for yt-dlp update…", self)
-        self.act_ytdlp_update.triggered.connect(lambda: self._start_ytdlp_update(manual=True))
-        help_menu.addAction(self.act_ytdlp_update)
-
-        self.act_ytdlp_rollback = QAction("Roll back yt-dlp update", self)
-        self.act_ytdlp_rollback.triggered.connect(self._rollback_ytdlp)
-        help_menu.addAction(self.act_ytdlp_rollback)
-        help_menu.addSeparator()
-
-        act_about = QAction("About", self)
-        act_about.triggered.connect(self._show_about)
-        help_menu.addAction(act_about)
-
-    @staticmethod
-    def _make_logo_pixmap(size: int = 40) -> QPixmap:
-        pm = QPixmap(size, size)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        grad = QLinearGradient(0, 0, size, size)
-        grad.setColorAt(0.0, QColor("#4f8cff"))
-        grad.setColorAt(1.0, QColor("#7c3aed"))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(grad)
-        p.drawRoundedRect(0, 0, size, size, size * 0.28, size * 0.28)
-        pen = QPen(QColor("#ffffff"))
-        pen.setWidthF(max(1.6, size * 0.085))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawLine(int(size * 0.5), int(size * 0.28), int(size * 0.5), int(size * 0.58))
-        p.drawLine(int(size * 0.36), int(size * 0.46), int(size * 0.5), int(size * 0.6))
-        p.drawLine(int(size * 0.64), int(size * 0.46), int(size * 0.5), int(size * 0.6))
-        p.drawLine(int(size * 0.3), int(size * 0.73), int(size * 0.7), int(size * 0.73))
-        p.end()
-        return pm
-
     def _build_ui(self) -> None:
         app = QApplication.instance()
         if isinstance(app, QApplication):
-            apply_theme(app)
-        self.setStyleSheet(STYLESHEET)
+            theme = str(self.settings.get("theme") or "dark")
+            if theme == "system":
+                theme = self._system_theme()
+            apply_theme(app, theme)
 
-        central = QWidget()
-        central.setObjectName("Root")
-        self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        accent = QFrame()
-        accent.setObjectName("AccentBar")
-        accent.setFixedHeight(4)
-        root.addWidget(accent)
+        self.sidebar = Sidebar()
+        self.sidebar.navigate.connect(self._goto_page)
+        self.sidebar.theme_toggled.connect(self._on_theme_switch)
+        layout.addWidget(self.sidebar)
 
-        # ---- Header --------------------------------------------------- #
-        header = QFrame()
-        header.setObjectName("Header")
-        hb = QHBoxLayout(header)
-        hb.setContentsMargins(22, 15, 22, 15)
-        hb.setSpacing(13)
-        logo = QLabel()
-        logo.setPixmap(self._make_logo_pixmap(40))
-        logo.setFixedSize(40, 40)
-        hb.addWidget(logo)
-        titles = QVBoxLayout()
-        titles.setSpacing(1)
-        title = QLabel(APP_NAME)
-        title.setObjectName("AppTitle")
-        subtitle = QLabel("Paste a link, press Download.")
-        subtitle.setObjectName("AppSubtitle")
-        titles.addWidget(title)
-        titles.addWidget(subtitle)
-        hb.addLayout(titles)
-        hb.addStretch(1)
-        root.addWidget(header)
+        self.pages = QStackedWidget()
+        self.pages.setObjectName("PageHost")
+        layout.addWidget(self.pages, 1)
 
-        # ---- Body (scrolls when the window is short) ------------------- #
+        self.pages.addWidget(self._build_home_page())
+        self.pages.addWidget(self._build_downloads_page())
+        self.pages.addWidget(self._build_history_page())
+        self.pages.addWidget(self._build_settings_page())
+        self.pages.addWidget(self._build_about_page())
+
+        for btn in self.findChildren(QPushButton):
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    # -- page scaffolding ----------------------------------------------- #
+    def _page(self) -> tuple[QScrollArea, QVBoxLayout]:
         content = QWidget()
-        content.setObjectName("Content")
+        content.setObjectName("Page")
         body = QVBoxLayout(content)
-        body.setContentsMargins(22, 20, 22, 18)
-        body.setSpacing(10)
+        body.setContentsMargins(30, 26, 30, 28)
+        body.setSpacing(16)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(content)
+        return scroll, body
 
-        card = ElevatedCard()
+    def _build_home_page(self) -> QWidget:
+        scroll, body = self._page()
+
+        hero = QWidget()
+        hero_lay = QHBoxLayout(hero)
+        hero_lay.setContentsMargins(2, 0, 2, 0)
+        hero_lay.setSpacing(16)
+
+        hero_copy = QVBoxLayout()
+        hero_copy.setSpacing(6)
+        headline = GradientText()
+        hero_copy.addWidget(headline)
+        hero_sub = QLabel("Paste a YouTube link and pick a quality. Playlists, 4K and MP3 included.")
+        hero_sub.setObjectName("PageSubtitle")
+        hero_sub.setWordWrap(True)
+        hero_copy.addWidget(hero_sub)
+        hero_lay.addLayout(hero_copy, 1)
+
+        art = HeroArt()
+        hero_lay.addWidget(art, 0, Qt.AlignmentFlag.AlignVCenter)
+        body.addWidget(hero)
+
+        # ---- Link card ------------------------------------------------ #
+        card = Card(elevated=True)
         card_lay = QVBoxLayout(card)
-        card_lay.setContentsMargins(18, 16, 18, 16)
-        card_lay.setSpacing(11)
+        card_lay.setContentsMargins(18, 18, 18, 16)
+        card_lay.setSpacing(12)
 
-        # Link + Download is the single primary action.
         link_row = QHBoxLayout()
-        link_row.setSpacing(8)
+        link_row.setSpacing(10)
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("Paste a YouTube video or playlist link")
         self.url_input.setClearButtonEnabled(True)
+        self.url_input.setMinimumHeight(48)
+        self.url_input.addAction(
+            icon("link", tokens()["muted"], 18), QLineEdit.ActionPosition.LeadingPosition
+        )
         self.url_input.returnPressed.connect(self._on_start)
         self.url_input.textChanged.connect(self._on_url_changed)
-        self.btn_paste = QPushButton("Paste")
-        self.btn_paste.setObjectName("Flat")
+
+        self.btn_paste = IconButton("link", "Paste from the clipboard", 46, 18)
+        self.btn_paste.clicked.connect(self._on_paste)
+
         self.btn_start = QPushButton("Download")
         self.btn_start.setObjectName("Primary")
-        self.btn_start.setMinimumHeight(40)
-        self.btn_start.setMinimumWidth(130)
-        self.btn_paste.clicked.connect(self._on_paste)
+        self.btn_start.setMinimumHeight(48)
+        self.btn_start.setMinimumWidth(160)
         self.btn_start.clicked.connect(self._on_start)
         self.btn_start.setDefault(True)
+
         link_row.addWidget(self.url_input, 1)
         link_row.addWidget(self.btn_paste)
         link_row.addWidget(self.btn_start)
         card_lay.addLayout(link_row)
+
+        options = QHBoxLayout()
+        options.setSpacing(10)
+        self.format_seg = SegmentedControl([("video", "MP4"), ("audio", "MP3")])
+        self.format_seg.changed.connect(self._on_format_changed)
+        self.btn_video = self.format_seg.button("video")
+        self.btn_audio = self.format_seg.button("audio")
+        self.quality_combo = QComboBox()
+        self.quality_combo.setMinimumWidth(190)
+        self.quality_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.quality_combo.currentIndexChanged.connect(self._on_quality_changed)
+        options.addWidget(self.format_seg, 0)
+        options.addWidget(self.quality_combo, 0)
+        options.addStretch(1)
+        self.btn_more = QPushButton("More options")
+        self.btn_more.setObjectName("Link")
+        self.btn_more.setCheckable(True)
+        self.btn_more.toggled.connect(self._on_toggle_more)
+        options.addWidget(self.btn_more)
+        card_lay.addLayout(options)
 
         status_row = QHBoxLayout()
         status_row.setSpacing(8)
         self.status_hint = QLabel("")
         self.status_hint.setObjectName("Hint")
         self.status_hint.setWordWrap(True)
-        self.btn_cancel = QPushButton("Cancel")
-        self.btn_cancel.setObjectName("Flat")
-        self.btn_cancel.setVisible(False)
-        self.btn_cancel.setEnabled(False)
-        self.btn_cancel.clicked.connect(self._on_cancel)
         status_row.addWidget(self.status_hint, 1)
-        status_row.addWidget(self.btn_cancel)
         card_lay.addLayout(status_row)
 
-        # Format row: video / mp3, quality, advanced toggle.
-        format_row = QHBoxLayout()
-        format_row.setSpacing(8)
-        self.format_group = QButtonGroup(self)
-        self.format_group.setExclusive(True)
-        self.btn_video = QPushButton("Video")
-        self.btn_audio = QPushButton("MP3")
-        for btn in (self.btn_video, self.btn_audio):
-            btn.setObjectName("Seg")
-            btn.setCheckable(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.format_group.addButton(btn)
-            format_row.addWidget(btn)
-        self.btn_video.setChecked(True)
-        self.btn_video.toggled.connect(self._on_format_changed)
-        self.btn_audio.toggled.connect(self._on_format_changed)
-
-        self.quality_combo = QComboBox()
-        self.quality_combo.setMinimumWidth(210)
-        self.quality_combo.currentIndexChanged.connect(self._on_quality_changed)
-        format_row.addWidget(self.quality_combo)
-        format_row.addStretch(1)
-
-        self.btn_more = QPushButton("More options")
-        self.btn_more.setObjectName("Link")
-        self.btn_more.setCheckable(True)
-        self.btn_more.toggled.connect(self._on_toggle_more)
-        format_row.addWidget(self.btn_more)
-        card_lay.addLayout(format_row)
-
-        # Save-to line.
         save_row = QHBoxLayout()
         save_row.setSpacing(8)
         self.lbl_saved = QLabel("")
         self.lbl_saved.setObjectName("Hint")
-        self.btn_change = QPushButton("Change")
+        self.btn_change = QPushButton("Change folder")
         self.btn_change.setObjectName("Link")
         self.btn_open = QPushButton("Open")
         self.btn_open.setObjectName("Link")
@@ -860,10 +625,10 @@ class MainWindow(QMainWindow):
         save_row.addWidget(self.btn_open)
         card_lay.addLayout(save_row)
 
-        # ---- More options (advanced, hidden by default) --------------- #
+        # ---- More options -------------------------------------------- #
         self.more_panel = QWidget()
         more_lay = QVBoxLayout(self.more_panel)
-        more_lay.setContentsMargins(0, 4, 0, 0)
+        more_lay.setContentsMargins(0, 6, 0, 0)
         more_lay.setSpacing(8)
         self.chk_skip_existing = QCheckBox("Skip files that already exist")
         self.chk_playlist_folder = QCheckBox("Separate folder per playlist")
@@ -880,22 +645,22 @@ class MainWindow(QMainWindow):
         self.btn_log.setObjectName("Link")
         self.btn_log.setCheckable(True)
         self.btn_log.toggled.connect(self._on_toggle_log)
-        btn_log_row = QHBoxLayout()
-        btn_log_row.addWidget(self.btn_log)
-        btn_log_row.addStretch(1)
-        more_lay.addLayout(btn_log_row)
+        log_row = QHBoxLayout()
+        log_row.addWidget(self.btn_log)
+        log_row.addStretch(1)
+        more_lay.addLayout(log_row)
         self.more_panel.setVisible(False)
         card_lay.addWidget(self.more_panel)
 
-        # ---- Playlist checklist (only for playlist links) ------------- #
+        # ---- Playlist checklist -------------------------------------- #
         self.playlist_panel = QWidget()
         pl_lay = QVBoxLayout(self.playlist_panel)
-        pl_lay.setContentsMargins(0, 2, 0, 0)
+        pl_lay.setContentsMargins(0, 4, 0, 0)
         pl_lay.setSpacing(8)
         pl_head = QHBoxLayout()
         pl_head.setSpacing(6)
         self.lbl_playlist = QLabel("")
-        self.lbl_playlist.setObjectName("Section")
+        self.lbl_playlist.setObjectName("SectionLabel")
         self.btn_playlist_all = QPushButton("Download playlist")
         self.btn_playlist_all.setObjectName("Link")
         self.btn_all = QPushButton("All")
@@ -920,28 +685,10 @@ class MainWindow(QMainWindow):
         self.playlist_table.verticalHeader().setVisible(False)
         self.playlist_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.playlist_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.playlist_table.setMinimumHeight(170)
+        self.playlist_table.setMinimumHeight(180)
         pl_lay.addWidget(self.playlist_table)
         self.playlist_panel.setVisible(False)
         card_lay.addWidget(self.playlist_panel)
-
-        # ---- Progress (only while downloading) ------------------------ #
-        self.progress_panel = QWidget()
-        pr_lay = QVBoxLayout(self.progress_panel)
-        pr_lay.setContentsMargins(0, 2, 0, 0)
-        pr_lay.setSpacing(6)
-        self.lbl_current = QLabel("Ready")
-        self.lbl_current.setObjectName("Current")
-        self.bar_current = QProgressBar()
-        self.bar_current.setRange(0, 1000)
-        self.bar_current.setValue(0)
-        self.lbl_stats = QLabel("")
-        self.lbl_stats.setObjectName("Hint")
-        pr_lay.addWidget(self.lbl_current)
-        pr_lay.addWidget(self.bar_current)
-        pr_lay.addWidget(self.lbl_stats)
-        self.progress_panel.setVisible(False)
-        card_lay.addWidget(self.progress_panel)
 
         body.addWidget(card)
 
@@ -950,42 +697,397 @@ class MainWindow(QMainWindow):
         self.ffmpeg_banner.setVisible(False)
         body.addWidget(self.ffmpeg_banner)
 
+        # ---- Recent downloads ---------------------------------------- #
+        recent_head = QHBoxLayout()
+        recent_title = QLabel("Recent downloads")
+        recent_title.setObjectName("H2")
+        self.btn_see_all = QPushButton("See all →")
+        self.btn_see_all.setObjectName("Link")
+        self.btn_see_all.clicked.connect(lambda: self._goto_page(2))
+        recent_head.addWidget(recent_title)
+        recent_head.addStretch(1)
+        recent_head.addWidget(self.btn_see_all)
+        body.addLayout(recent_head)
+
+        self.recent_row = QHBoxLayout()
+        self.recent_row.setSpacing(12)
+        body.addLayout(self.recent_row)
         body.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(content)
-        root.addWidget(scroll, 1)
-
-        self.statusBar().showMessage("Ready")
-        self.ytdlp_indicator = QLabel()
-        self.ytdlp_indicator.setStyleSheet("color:#475569;")
-        self._refresh_ytdlp_indicator()
-        self.statusBar().addPermanentWidget(self.ytdlp_indicator)
-        self.ffmpeg_indicator = QLabel()
-        self.statusBar().addPermanentWidget(self.ffmpeg_indicator)
-
-        for btn in (self.btn_paste, self.btn_start, self.btn_cancel, self.btn_video,
-                    self.btn_audio, self.btn_change, self.btn_open, self.btn_more,
-                    self.btn_all, self.btn_none, self.btn_log, self.btn_playlist_all):
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self._more_anim = PanelAnimator(self.more_panel)
         self._playlist_anim = PanelAnimator(self.playlist_panel)
-        self._progress_anim = PanelAnimator(self.progress_panel)
         self._log_anim = PanelAnimator(self.log_view)
+        return scroll
 
+    def _build_downloads_page(self) -> QWidget:
+        scroll, body = self._page()
+
+        clear_btn = QPushButton("Clear all")
+        clear_btn.setObjectName("Soft")
+        clear_btn.clicked.connect(self._clear_downloads)
+        body.addWidget(PageHeader("Downloads", "Manage your downloads", clear_btn))
+
+        self.progress_panel = Card()
+        pr_lay = QVBoxLayout(self.progress_panel)
+        pr_lay.setContentsMargins(18, 16, 18, 16)
+        pr_lay.setSpacing(8)
+        top = QHBoxLayout()
+        self.lbl_current = QLabel("Ready")
+        self.lbl_current.setObjectName("Current")
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setObjectName("Soft")
+        self.btn_cancel.setVisible(False)
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self._on_cancel)
+        top.addWidget(self.lbl_current, 1)
+        top.addWidget(self.btn_cancel)
+        pr_lay.addLayout(top)
+        self.bar_current = QProgressBar()
+        self.bar_current.setRange(0, 1000)
+        self.bar_current.setValue(0)
+        self.bar_current.setTextVisible(False)
+        pr_lay.addWidget(self.bar_current)
+        self.lbl_stats = QLabel("")
+        self.lbl_stats.setObjectName("Hint")
+        pr_lay.addWidget(self.lbl_stats)
+        self.progress_panel.setVisible(False)
+        body.addWidget(self.progress_panel)
+
+        self.downloads_host = QWidget()
+        self.downloads_list = QVBoxLayout(self.downloads_host)
+        self.downloads_list.setContentsMargins(0, 0, 0, 0)
+        self.downloads_list.setSpacing(10)
+        body.addWidget(self.downloads_host)
+
+        self.downloads_empty = QWidget()
+        empty_lay = QVBoxLayout(self.downloads_empty)
+        empty_lay.setContentsMargins(0, 26, 0, 26)
+        empty_lay.setSpacing(6)
+        empty_title = QLabel("Nothing downloading")
+        empty_title.setObjectName("H2")
+        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_note = QLabel("Paste a link on Home to start your first download.")
+        empty_note.setObjectName("PageSubtitle")
+        empty_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_btn = QPushButton("Go to Home")
+        empty_btn.setObjectName("Soft")
+        empty_btn.clicked.connect(lambda: self._goto_page(0))
+        empty_row = QHBoxLayout()
+        empty_row.addStretch(1)
+        empty_row.addWidget(empty_btn)
+        empty_row.addStretch(1)
+        empty_lay.addWidget(empty_title)
+        empty_lay.addWidget(empty_note)
+        empty_lay.addSpacing(6)
+        empty_lay.addLayout(empty_row)
+        body.addWidget(self.downloads_empty)
+        body.addStretch(1)
+
+        self._progress_anim = PanelAnimator(self.progress_panel)
         self._bar_anim = QPropertyAnimation(self.bar_current, b"value", self)
         self._bar_anim.setDuration(260)
         self._bar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        return scroll
 
-        self._update_saved_label()
-        self._update_button_states()
+    def _build_history_page(self) -> QWidget:
+        scroll, body = self._page()
+        self.history_search = SearchInput("Search history…")
+        self.history_search.textChanged.connect(self._refresh_history)
+        body.addWidget(PageHeader("Download History", "Your past downloads", self.history_search))
+
+        self.history_host = QWidget()
+        self.history_list = QVBoxLayout(self.history_host)
+        self.history_list.setContentsMargins(0, 0, 0, 0)
+        self.history_list.setSpacing(10)
+        body.addWidget(self.history_host)
+
+        self.history_empty = QLabel("No downloads yet. Your finished files will appear here.")
+        self.history_empty.setObjectName("PageSubtitle")
+        self.history_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body.addWidget(self.history_empty)
+        body.addStretch(1)
+        return scroll
+
+    def _build_settings_page(self) -> QWidget:
+        scroll, body = self._page()
+        body.addWidget(PageHeader("Settings", "Customize your experience"))
+
+        download_card = Card()
+        dl_lay = QVBoxLayout(download_card)
+        dl_lay.setContentsMargins(20, 16, 20, 16)
+        dl_lay.setSpacing(2)
+        head = QLabel("Download Settings")
+        head.setObjectName("H2")
+        dl_lay.addWidget(head)
+        dl_lay.addSpacing(6)
+
+        self.settings_format_seg = SegmentedControl([("video", "MP4"), ("audio", "MP3")])
+        self.settings_format_seg.changed.connect(self._on_settings_format)
+        dl_lay.addWidget(_setting_row("Default format", self.settings_format_seg))
+
+        self.settings_quality_combo = QComboBox()
+        self.settings_quality_combo.setMinimumWidth(170)
+        self.settings_quality_combo.currentIndexChanged.connect(self._on_settings_quality)
+        dl_lay.addWidget(_setting_row("Default quality", self.settings_quality_combo))
+
+        folder_row = QWidget()
+        folder_lay = QHBoxLayout(folder_row)
+        folder_lay.setContentsMargins(0, 0, 0, 0)
+        folder_lay.setSpacing(8)
+        self.settings_folder = QLabel("")
+        self.settings_folder.setObjectName("RowMeta")
+        folder_lay.addWidget(self.settings_folder, 1)
+        browse = QPushButton("Browse")
+        browse.setObjectName("Soft")
+        browse.clicked.connect(self._on_browse)
+        folder_lay.addWidget(browse)
+        dl_lay.addWidget(_setting_row("Download folder", folder_row))
+        body.addWidget(download_card)
+
+        general_card = Card()
+        gen_lay = QVBoxLayout(general_card)
+        gen_lay.setContentsMargins(20, 16, 20, 16)
+        gen_lay.setSpacing(2)
+        head2 = QLabel("General Settings")
+        head2.setObjectName("H2")
+        gen_lay.addWidget(head2)
+        gen_lay.addSpacing(6)
+
+        self.theme_seg = SegmentedControl(
+            [("light", "Light"), ("dark", "Dark"), ("system", "System")]
+        )
+        self.theme_seg.changed.connect(self._on_theme_chosen)
+        gen_lay.addWidget(_setting_row("Theme", self.theme_seg))
+
+        self.notify_switch = ToggleSwitch()
+        self.notify_switch.toggled.connect(self._on_notifications)
+        gen_lay.addWidget(_setting_row("Show notifications", self.notify_switch,
+                                       "Tell you when a download finishes"))
+
+        self.auto_update_switch = ToggleSwitch()
+        self.auto_update_switch.toggled.connect(self._on_auto_update)
+        gen_lay.addWidget(_setting_row("Auto check for updates", self.auto_update_switch,
+                                       "Look for a newer yt-dlp once per day"))
+        body.addWidget(general_card)
+
+        engine_card = Card()
+        eng_lay = QVBoxLayout(engine_card)
+        eng_lay.setContentsMargins(20, 16, 20, 16)
+        eng_lay.setSpacing(2)
+        head3 = QLabel("Engine")
+        head3.setObjectName("H2")
+        eng_lay.addWidget(head3)
+        eng_lay.addSpacing(6)
+
+        self.ffmpeg_indicator = QLabel("")
+        ffmpeg_row = QWidget()
+        fr_lay = QHBoxLayout(ffmpeg_row)
+        fr_lay.setContentsMargins(0, 0, 0, 0)
+        fr_lay.setSpacing(8)
+        fr_lay.addWidget(self.ffmpeg_indicator, 1)
+        choose_ffmpeg = QPushButton("Set location…")
+        choose_ffmpeg.setObjectName("Soft")
+        choose_ffmpeg.clicked.connect(self._choose_ffmpeg_location)
+        fr_lay.addWidget(choose_ffmpeg)
+        eng_lay.addWidget(_setting_row("FFmpeg", ffmpeg_row,
+                                       "Required for high-resolution merges and MP3"))
+
+        self.ytdlp_indicator = QLabel("")
+        self.ytdlp_indicator.setObjectName("RowMeta")
+        yt_row = QWidget()
+        yr_lay = QHBoxLayout(yt_row)
+        yr_lay.setContentsMargins(0, 0, 0, 0)
+        yr_lay.setSpacing(8)
+        yr_lay.addWidget(self.ytdlp_indicator, 1)
+        self.btn_ytdlp_update = QPushButton("Check now")
+        self.btn_ytdlp_update.setObjectName("Soft")
+        self.btn_ytdlp_update.clicked.connect(lambda: self._start_ytdlp_update(manual=True))
+        yr_lay.addWidget(self.btn_ytdlp_update)
+        self.btn_ytdlp_rollback = QPushButton("Roll back")
+        self.btn_ytdlp_rollback.setObjectName("Link")
+        self.btn_ytdlp_rollback.clicked.connect(self._rollback_ytdlp)
+        yr_lay.addWidget(self.btn_ytdlp_rollback)
+        eng_lay.addWidget(_setting_row("yt-dlp", yt_row,
+                                       "The downloader engine, updated from PyPI"))
+
+        logs_row = QWidget()
+        logs_lay = QHBoxLayout(logs_row)
+        logs_lay.setContentsMargins(0, 0, 0, 0)
+        logs_lay.setSpacing(8)
+        logs_lay.addStretch(1)
+        open_logs = QPushButton("Open logs folder")
+        open_logs.setObjectName("Soft")
+        open_logs.clicked.connect(self._open_logs_folder)
+        logs_lay.addWidget(open_logs)
+        eng_lay.addWidget(_setting_row("Logs", logs_row,
+                                       "Full yt-dlp output for every run"))
+        body.addWidget(engine_card)
+        body.addStretch(1)
+
+        self.act_ytdlp_update = self.btn_ytdlp_update  # legacy handle
+        self.act_ytdlp_rollback = self.btn_ytdlp_rollback
+        return scroll
+
+    def _build_about_page(self) -> QWidget:
+        scroll, body = self._page()
+        body.addWidget(PageHeader("About", "Everything this app does, and what it does not"))
+
+        card = Card(elevated=True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
+        lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        head.addWidget(LogoBadge(56))
+        titles = QVBoxLayout()
+        titles.setSpacing(1)
+        name = QLabel(APP_NAME)
+        name.setObjectName("H2")
+        version = QLabel(f"Version {__version__} · Windows")
+        version.setObjectName("PageSubtitle")
+        titles.addWidget(name)
+        titles.addWidget(version)
+        head.addLayout(titles)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        description = QLabel(
+            "A PySide6 + yt-dlp downloader for YouTube videos, playlists and audio. "
+            "No ads, no accounts, no telemetry — it only talks to the sites you ask it to."
+        )
+        description.setObjectName("Muted")
+        description.setWordWrap(True)
+        lay.addWidget(description)
+        lay.addWidget(Divider())
+
+        for title, detail in (
+            ("4K video", "Pick a preset or inspect the exact formats before downloading."),
+            ("MP3 audio", "Extract the soundtrack with cover art and metadata."),
+            ("Playlists", "Tick the videos you want; each one reports its own status."),
+            ("Everything bundled", "FFmpeg, yt-dlp and the JS runtime ship inside the app."),
+        ):
+            row = QWidget()
+            row_lay = QHBoxLayout(row)
+            row_lay.setContentsMargins(0, 4, 0, 4)
+            row_lay.setSpacing(10)
+            tick = QLabel("✓")
+            tick.setStyleSheet(f"color:{tokens()['accent']}; font-weight:800;")
+            tick.setFixedWidth(16)
+            row_lay.addWidget(tick, 0, Qt.AlignmentFlag.AlignTop)
+            text = QVBoxLayout()
+            text.setSpacing(1)
+            heading = QLabel(title)
+            heading.setObjectName("RowTitle")
+            body_label = QLabel(detail)
+            body_label.setObjectName("RowMeta")
+            body_label.setWordWrap(True)
+            text.addWidget(heading)
+            text.addWidget(body_label)
+            row_lay.addLayout(text, 1)
+            lay.addWidget(row)
+
+        lay.addWidget(Divider())
+        links = QHBoxLayout()
+        links.setSpacing(8)
+        gh = QPushButton("Source on GitHub")
+        gh.setObjectName("Soft")
+        gh.clicked.connect(self._open_github)
+        releases = QPushButton("All releases")
+        releases.setObjectName("Link")
+        releases.clicked.connect(self._open_releases)
+        links.addWidget(gh)
+        links.addWidget(releases)
+        links.addStretch(1)
+        lay.addLayout(links)
+
+        legal = QLabel("Only download content you own or are authorised to download, "
+                       "and follow the terms of the site you use.")
+        legal.setObjectName("PageSubtitle")
+        legal.setWordWrap(True)
+        lay.addWidget(legal)
+        body.addWidget(card)
+        body.addStretch(1)
+        return scroll
 
     # ------------------------------------------------------------------ #
-    # Small UI toggles
+    # Pages, theme, small UI toggles
     # ------------------------------------------------------------------ #
+    def _goto_page(self, index: int) -> None:
+        index = max(0, min(self.pages.count() - 1, int(index)))
+        self.sidebar.set_active(index)
+        if self.pages.currentIndex() == index:
+            return
+        page = self.pages.widget(index)
+        self.pages.setCurrentIndex(index)
+        if page is None or not self.isVisible():
+            return
+        effect = QGraphicsOpacityEffect(page)
+        page.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(190)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.finished.connect(lambda: page.setGraphicsEffect(None))
+        self._page_anim = anim
+        anim.start()
+
+    @staticmethod
+    def _system_theme() -> str:
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            try:
+                from PySide6.QtCore import Qt as _Qt
+
+                if app.styleHints().colorScheme() == _Qt.ColorScheme.Light:
+                    return "light"
+            except Exception:
+                pass
+        return "dark"
+
+    def _on_theme_switch(self, dark: bool) -> None:
+        self._set_theme("dark" if dark else "light", remember=True)
+
+    def _on_theme_chosen(self, key: str) -> None:
+        self._set_theme(key, remember=True)
+
+    def _set_theme(self, key: str, remember: bool = False) -> None:
+        self.settings.set("theme", key)
+        resolved = self._system_theme() if key == "system" else key
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_theme(app, resolved)
+        self.sidebar.set_dark(resolved == "dark")
+        for button in self.findChildren(QPushButton):
+            button.update()
+        for widget in self.findChildren(QWidget):
+            widget.update()
+        self._apply_dark_titlebar(resolved == "dark")
+        if remember:
+            self._save_settings()
+
+    def _apply_dark_titlebar(self, dark: bool) -> None:
+        """Ask Windows for a dark title bar so the frame matches the page."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+
+            hwnd = int(self.winId())
+            value = ctypes.c_int(1 if dark else 0)
+            for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (19 on older builds)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
+                )
+        except Exception:
+            pass
+
+    def _set_status(self, text: str, timeout_ms: int = 0) -> None:
+        self.sidebar.set_status(text)
+        if timeout_ms:
+            QTimer.singleShot(timeout_ms, lambda: self.sidebar.set_status(""))
+
     @Slot(bool)
     def _on_toggle_more(self, checked: bool) -> None:
         self._more_anim.set_shown(checked)
@@ -997,7 +1099,6 @@ class MainWindow(QMainWindow):
         self.btn_log.setText("Hide details" if checked else "Show details")
 
     def _set_bar(self, value: int) -> None:
-        """Ease the progress bar to a new value instead of jumping to it."""
         value = max(0, min(1000, int(value)))
         if not self.isVisible():
             self.bar_current.setValue(value)
@@ -1011,47 +1112,178 @@ class MainWindow(QMainWindow):
         path = self.output_edit_path()
         self.lbl_saved.setText(f"Saved to  {path}")
         self.lbl_saved.setToolTip(path)
+        self.settings_folder.setText(path)
+        self.settings_folder.setToolTip(path)
 
     def output_edit_path(self) -> str:
         return self.settings.get("output_dir") or ""
+
+    # -- history / downloads lists -------------------------------------- #
+    def _clear_layout(self, layout: QVBoxLayout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _refresh_recent(self) -> None:
+        while self.recent_row.count():
+            item = self.recent_row.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        entries = self._history.items()[:3]
+        if not entries:
+            hint = QLabel("No downloads yet — your recent files will show up here.")
+            hint.setObjectName("PageSubtitle")
+            self.recent_row.addWidget(hint)
+            self.recent_row.addStretch(1)
+            return
+        for entry in entries:
+            self.recent_row.addWidget(self._recent_card(entry))
+        self.recent_row.addStretch(1)
+
+    def _recent_card(self, entry: dict) -> QWidget:
+        card = Card()
+        card.setFixedWidth(232)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(10, 10, 10, 12)
+        lay.setSpacing(6)
+        lay.addWidget(ThumbTile(entry.get("title", ""), 210, 96))
+        title = QLabel(entry.get("title", "Untitled"))
+        title.setObjectName("RowTitle")
+        title.setWordWrap(False)
+        title.setToolTip(entry.get("title", ""))
+        meta = QLabel(entry.get("meta", ""))
+        meta.setObjectName("RowMeta")
+        lay.addWidget(title)
+        lay.addWidget(meta)
+        return card
+
+    def _refresh_history(self, *_args) -> None:
+        self._clear_layout(self.history_list)
+        query = self.history_search.text() if hasattr(self, "history_search") else ""
+        entries = self._history.search(query)
+        for entry in entries:
+            row = HistoryRow(entry)
+            row.open_clicked.connect(lambda e=entry: self._open_record_folder(e))
+            self.history_list.addWidget(row)
+        self.history_empty.setVisible(not entries)
+        self.history_empty.setText(
+            "No downloads match that search." if query else
+            "No downloads yet. Your finished files will appear here."
+        )
+        self._refresh_recent()
+
+    def _open_record_folder(self, entry: dict) -> None:
+        path = entry.get("path") or ""
+        folder = str(Path(path).parent) if path else self.output_edit_path()
+        self._open_folder(folder)
+
+    def _refresh_downloads_empty(self) -> None:
+        self.downloads_empty.setVisible(not self._download_rows)
+
+    def _clear_downloads(self) -> None:
+        if self._dl_thread is not None:
+            return
+        self._download_rows = []
+        self._row_by_key = {}
+        self._clear_layout(self.downloads_list)
+        self._progress_anim.set_shown(False, animate=False)
+        self.lbl_current.setText("Ready")
+        self.lbl_stats.setText("")
+        self._set_bar(0)
+        self._refresh_downloads_empty()
 
     # ------------------------------------------------------------------ #
     # Settings
     # ------------------------------------------------------------------ #
     def _apply_settings(self) -> None:
         audio_mode = self.settings.get("output_mode", "video") == "audio"
-        if audio_mode:
-            self.btn_audio.setChecked(True)
-        else:
-            self.btn_video.setChecked(True)
+        self.format_seg.set_value("audio" if audio_mode else "video", silent=True)
+        self.settings_format_seg.set_value("audio" if audio_mode else "video", silent=True)
         self.chk_skip_existing.setChecked(bool(self.settings.get("skip_existing", True)))
         self.chk_playlist_folder.setChecked(bool(self.settings.get("make_playlist_folder", True)))
-        self._reload_quality_combo(
-            default_quality_options(self.ffmpeg.usable),
-            self.settings.get("quality", QUALITY_BEST),
+
+        options = default_quality_options(self.ffmpeg.usable)
+        preferred = self.settings.get("quality", QUALITY_BEST)
+        self._reload_quality_combo(options, preferred)
+        self._reload_settings_quality(options, preferred)
+
+        theme = str(self.settings.get("theme") or "dark")
+        self.theme_seg.set_value(theme, silent=True)
+        self.sidebar.set_dark((self._system_theme() if theme == "system" else theme) != "light")
+        self.notify_switch.set_checked_silently(bool(self.settings.get("show_notifications", True)))
+        self.auto_update_switch.set_checked_silently(
+            bool(self.settings.get("auto_update_ytdlp", True))
         )
         self._on_format_changed()
+        self._refresh_ytdlp_indicator()
+        self._update_saved_label()
+        self._refresh_history()
+        self._refresh_downloads_empty()
 
         geo = self.settings.get("window_geometry")
         if geo:
             try:
                 from PySide6.QtCore import QByteArray
+
                 self.restoreGeometry(QByteArray.fromBase64(geo.encode("ascii")))
             except Exception:
                 pass
 
     def _save_settings(self) -> None:
         import base64
+
         geometry = base64.b64encode(bytes(self.saveGeometry())).decode("ascii")
         self.settings.update({
             "output_dir": self.output_edit_path(),
             "quality": self.quality_combo.currentData() or QUALITY_BEST,
-            "output_mode": "audio" if self.btn_audio.isChecked() else "video",
+            "output_mode": "audio" if self._is_audio_mode() else "video",
             "make_playlist_folder": self.chk_playlist_folder.isChecked(),
             "skip_existing": self.chk_skip_existing.isChecked(),
+            "auto_update_ytdlp": self.auto_update_switch.isChecked(),
+            "show_notifications": self.notify_switch.isChecked(),
             "window_geometry": geometry,
         })
         self.settings.save()
+
+    def _on_settings_format(self, key: str) -> None:
+        self.format_seg.set_value(key, silent=True)
+        self._on_format_changed()
+
+    def _on_settings_quality(self, *_args) -> None:
+        key = self.settings_quality_combo.currentData()
+        if not key:
+            return
+        self.settings.set("quality", key)
+        index = self.quality_combo.findData(key)
+        if index >= 0:
+            self.quality_combo.setCurrentIndex(index)
+
+    def _on_notifications(self, checked: bool) -> None:
+        self.settings.set("show_notifications", bool(checked))
+        self._save_settings()
+
+    def _on_auto_update(self, checked: bool) -> None:
+        self.settings.set("auto_update_ytdlp", bool(checked))
+        self._save_settings()
+
+    def _open_github(self) -> None:
+        self._open_url("https://github.com/amuejunankar/Youtube-Downloader")
+
+    def _open_releases(self) -> None:
+        self._open_url("https://github.com/amuejunankar/Youtube-Downloader/releases")
+
+    @staticmethod
+    def _open_url(url: str) -> None:
+        try:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+
+            QDesktopServices.openUrl(QUrl(url))
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ #
     # FFmpeg
@@ -1060,38 +1292,29 @@ class MainWindow(QMainWindow):
         st = self.ffmpeg
         if st.usable:
             self.ffmpeg_banner.setVisible(False)
-            self.ffmpeg_indicator.setText("● FFmpeg ready")
-            self.ffmpeg_indicator.setStyleSheet("color:#0f7a5a; font-weight:600;")
+            self.ffmpeg_indicator.setText(f"Ready · {st.source}")
+            self.ffmpeg_indicator.setStyleSheet(f"color:{tokens()['success']}; font-weight:600;")
             self.ffmpeg_indicator.setToolTip(st.describe())
         else:
             if st.broken:
-                # The binaries exist but do not run (truncated copy, a package
-                # manager shim, or a missing DLL). Saying "not found" here
-                # sends people looking in the wrong place.
                 self.ffmpeg_banner.setText(
-                    "FFmpeg was found but could not run, so high-resolution "
-                    "merging and MP3 conversion are unavailable. Downloads "
-                    "fall back to single-file formats. Point File ▸ Set FFmpeg "
-                    "location… at a working ffmpeg.exe/ffprobe.exe folder, or "
-                    "install it with winget install Gyan.FFmpeg"
+                    "FFmpeg was found but could not run, so high-resolution merging and "
+                    "MP3 conversion are unavailable. Downloads fall back to single-file "
+                    "formats. Set its location in Settings ▸ FFmpeg."
                 )
             else:
                 self.ffmpeg_banner.setText(
-                    "FFmpeg not found: high-resolution video (separate audio + "
-                    "video streams) and MP3 conversion are unavailable. "
-                    "Downloads use single-file formats instead. Install it "
-                    "with winget install Gyan.FFmpeg, or set its location in "
-                    "File ▸ Set FFmpeg location…"
+                    "FFmpeg not found: high-resolution video and MP3 conversion are "
+                    "unavailable. Downloads use single-file formats instead. Install it "
+                    "with winget install Gyan.FFmpeg, or set its location in Settings."
                 )
             self.ffmpeg_banner.setStyleSheet(
-                "background:#fff7ed; color:#9a3412; border:1px solid #fed7aa;"
-                "border-radius:10px; padding:10px 12px;"
+                f"background:{tokens()['accent_soft']}; color:{tokens()['warn']};"
+                f"border:1px solid {tokens()['line']}; border-radius:12px; padding:10px 12px;"
             )
             self.ffmpeg_banner.setVisible(True)
-            self.ffmpeg_indicator.setText(
-                "● FFmpeg broken" if st.broken else "● FFmpeg missing"
-            )
-            self.ffmpeg_indicator.setStyleSheet("color:#d92d20; font-weight:600;")
+            self.ffmpeg_indicator.setText("Broken" if st.broken else "Missing")
+            self.ffmpeg_indicator.setStyleSheet(f"color:{tokens()['danger']}; font-weight:600;")
             self.ffmpeg_indicator.setToolTip(st.describe())
         if not initial:
             self._reload_quality_combo(
@@ -1122,13 +1345,16 @@ class MainWindow(QMainWindow):
 
     def _refresh_ytdlp_indicator(self, text: Optional[str] = None) -> None:
         status = ytdlp_updater.active_status()
-        self.ytdlp_indicator.setText(text or self._ytdlp_label(status))
+        label = text or self._ytdlp_label(status)
+        if hasattr(self, "ytdlp_indicator"):
+            self.ytdlp_indicator.setText(label)
         tip = [f"yt-dlp {status.get('version') or 'unknown'} ({status.get('source')})"]
         if status.get("path"):
             tip.append(str(status["path"]))
-        tip.append("Help \u25b8 Check for yt-dlp update\u2026 installs a newer copy for this account.")
-        tip.append("Help \u25b8 Roll back yt-dlp update returns to the previous or bundled copy.")
-        self.ytdlp_indicator.setToolTip("\n".join(tip))
+        tip.append("Check now installs a newer copy for this account.")
+        tip.append("Roll back returns to the previous or bundled copy.")
+        if hasattr(self, "ytdlp_indicator"):
+            self.ytdlp_indicator.setToolTip("\n".join(tip))
 
     def _auto_update_ytdlp(self) -> None:
         if not self.settings.get("auto_update_ytdlp", True):
@@ -1148,8 +1374,8 @@ class MainWindow(QMainWindow):
         self.act_ytdlp_update.setEnabled(False)
         self.act_ytdlp_rollback.setEnabled(False)
         if manual:
-            self.statusBar().showMessage("Checking PyPI for a newer yt-dlp\u2026")
-        self._log("Checking PyPI for a yt-dlp update\u2026")
+            self._set_status("Checking PyPI for a newer yt-dlp…")
+        self._log("Checking PyPI for a yt-dlp update…")
         self._ytdlp_thread = QThread(self)
         self._ytdlp_worker = YtdlpUpdateWorker(force=manual)
         self._ytdlp_worker.moveToThread(self._ytdlp_thread)
@@ -1167,15 +1393,15 @@ class MainWindow(QMainWindow):
         if action == "installed":
             message = f"yt-dlp {latest} was installed for this user. Restart {APP_NAME} to use it."
             self._refresh_ytdlp_indicator(text=f"yt-dlp {latest} · restart to use")
-            self.statusBar().showMessage(message, 15000)
+            self._set_status(message, 15000)
             if self._ytdlp_manual:
                 QMessageBox.information(
                     self, "yt-dlp updated",
-                    message + "\n\nHelp \u25b8 Roll back yt-dlp update returns to the copy that "
+                    message + "\n\nSettings ▸ Roll back returns to the copy that "
                     "was working before.",
                 )
         elif action == "up-to-date":
-            self.statusBar().showMessage("yt-dlp is up to date.", 6000)
+            self._set_status("yt-dlp is up to date.", 6000)
             if self._ytdlp_manual:
                 QMessageBox.information(
                     self, "yt-dlp is up to date", result.get("message") or ""
@@ -1241,9 +1467,7 @@ class MainWindow(QMainWindow):
         if text:
             self.url_input.setText(text)
         else:
-            self.status_hint.setText("Clipboard is empty.")
-            self.status_hint.setObjectName("Hint")
-            self._restyle_hint("Hint")
+            self._set_hint("Clipboard is empty.", "Hint")
 
     @Slot(str)
     def _on_url_changed(self, text: str) -> None:
@@ -1266,9 +1490,6 @@ class MainWindow(QMainWindow):
 
     def _set_hint(self, text: str, style: str) -> None:
         self.status_hint.setText(text)
-        self._restyle_hint(style)
-
-    def _restyle_hint(self, style: str) -> None:
         self.status_hint.setObjectName(style or "Hint")
         self.status_hint.style().unpolish(self.status_hint)
         self.status_hint.style().polish(self.status_hint)
@@ -1282,6 +1503,7 @@ class MainWindow(QMainWindow):
         if not ok:
             QMessageBox.warning(self, "Invalid link", err or "Invalid link.")
             return
+
         if self._analysis is None or self._analysis_url != url:
             self._pending_download = True
             self._start_analysis(url)
@@ -1385,19 +1607,18 @@ class MainWindow(QMainWindow):
             status = QTableWidgetItem("—" if available else "Unavailable")
             status.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if not available:
-                status.setForeground(QColor("#8a1c1c"))
+                status.setForeground(QColor(tokens()["danger"]))
                 status.setToolTip(entry.get("reason", ""))
             self.playlist_table.setItem(row, COL_STATUS, status)
 
         has_entries = bool(entries)
         self._playlist_anim.set_shown(has_entries)
-        self.lbl_playlist.setText(f"{len(entries)} videos")
+        self.lbl_playlist.setText(f"{len(entries)} VIDEOS")
         for btn in (self.btn_all, self.btn_none):
             btn.setEnabled(has_entries)
 
     @Slot()
     def _on_download_playlist(self) -> None:
-        """Download every available entry, even for a video-in-playlist link."""
         self._download_playlist = True
         self._start_download(self._collect_tasks())
 
@@ -1422,15 +1643,16 @@ class MainWindow(QMainWindow):
     # Format / quality
     # ------------------------------------------------------------------ #
     def _is_audio_mode(self) -> bool:
-        return self.btn_audio.isChecked()
+        return self.format_seg.value() == "audio"
 
     @Slot()
-    def _on_format_changed(self) -> None:
+    def _on_format_changed(self, *_args) -> None:
         audio = self._is_audio_mode()
         self.quality_combo.setEnabled(not audio)
         self.btn_audio.setEnabled(self.ffmpeg.usable)
         if audio and not self.ffmpeg.usable:
-            self.btn_video.setChecked(True)
+            self.format_seg.set_value("video", silent=True)
+            self.settings_format_seg.set_value("video", silent=True)
             return
         self._on_quality_changed()
 
@@ -1443,6 +1665,15 @@ class MainWindow(QMainWindow):
         self.quality_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.quality_combo.blockSignals(False)
 
+    def _reload_settings_quality(self, options: List[tuple], preferred: str) -> None:
+        self.settings_quality_combo.blockSignals(True)
+        self.settings_quality_combo.clear()
+        for key, label in options:
+            self.settings_quality_combo.addItem(label, key)
+        idx = self.settings_quality_combo.findData(preferred)
+        self.settings_quality_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.settings_quality_combo.blockSignals(False)
+
     @Slot()
     def _on_quality_changed(self) -> None:
         if self._is_audio_mode():
@@ -1450,15 +1681,19 @@ class MainWindow(QMainWindow):
         if not self._analysis:
             return
         quality = self.quality_combo.currentData() or QUALITY_BEST
-        label = self.quality_combo.currentText()
         if quality == QUALITY_BEST:
             return
-        self._set_hint(f"Quality: {label}", "Hint")
+        self._set_hint(f"Quality: {self.quality_combo.currentText()}", "Hint")
 
     def _current_quality(self) -> str:
         if self._is_audio_mode():
             return QUALITY_AUDIO_MP3
         return self.quality_combo.currentData() or QUALITY_BEST
+
+    def _quality_label(self) -> str:
+        if self._is_audio_mode():
+            return "MP3"
+        return self.quality_combo.currentText() or "Best"
 
     # ------------------------------------------------------------------ #
     # Output folder
@@ -1478,6 +1713,9 @@ class MainWindow(QMainWindow):
         if not path:
             QMessageBox.information(self, "No folder", "Choose a download folder first.")
             return
+        self._open_folder(path)
+
+    def _open_folder(self, path: str) -> None:
         try:
             ensure_dir(path)
         except OSError as exc:
@@ -1487,6 +1725,7 @@ class MainWindow(QMainWindow):
             os.startfile(path)  # noqa: S606 - user chosen path
         else:
             import subprocess
+
             subprocess.Popen(["xdg-open", path])
 
     def _open_logs_folder(self) -> None:
@@ -1496,19 +1735,11 @@ class MainWindow(QMainWindow):
             os.startfile(str(log_dir))  # noqa: S606
         else:
             import subprocess
+
             subprocess.Popen(["xdg-open", str(log_dir)])
 
     def _show_about(self) -> None:
-        yt = ytdlp_updater.active_status()
-        QMessageBox.about(
-            self, f"About {APP_NAME}",
-            f"<b>{APP_NAME}</b> v{__version__}<br><br>"
-            "A PySide6 + yt-dlp downloader for YouTube videos and playlists.<br>"
-            "Download only content you are authorised to download.<br><br>"
-            f"<b>FFmpeg:</b> {self.ffmpeg.describe().replace(chr(10), '<br>')}<br><br>"
-            f"<b>yt-dlp:</b> {yt.get('version') or 'unknown'} ({yt.get('source')})"
-            + (f"<br>{yt['path']}" if yt.get("path") else ""),
-        )
+        self._goto_page(4)
 
     # ------------------------------------------------------------------ #
     # Button state
@@ -1544,6 +1775,15 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     # Download lifecycle
     # ------------------------------------------------------------------ #
+    def _new_download_row(self, title: str, meta: str) -> DownloadRow:
+        row = DownloadRow(title, meta)
+        row.cancel_clicked.connect(self._on_cancel)
+        row.open_clicked.connect(self._open_output_folder)
+        self._download_rows.append(row)
+        self.downloads_list.addWidget(row)
+        self._refresh_downloads_empty()
+        return row
+
     def _start_download(self, tasks: List[Dict[str, Any]]) -> None:
         if self._dl_thread is not None:
             return
@@ -1592,10 +1832,21 @@ class MainWindow(QMainWindow):
         self._total_tasks = len(tasks)
         self._finished_tasks = 0
         self._counts = {"completed": 0, "skipped": 0, "failed": 0, "cancelled": 0}
+        self._row_by_key = {}
+
+        meta = f"{'MP3' if self._is_audio_mode() else 'MP4'} · {self._quality_label()}"
+        for task in tasks:
+            title = task.get("title") or "Video"
+            row = self._new_download_row(title, meta)
+            key = str(task.get("index")) if task.get("index") is not None else title
+            self._row_by_key[key] = row
+            self._row_by_key.setdefault(title, row)
+
         self._set_bar(0)
         self.lbl_current.setText("Starting…")
         self.lbl_stats.setText("")
         self._progress_anim.set_shown(True)
+        self._goto_page(1)
         self._log("=" * 60)
         self._log(f"Starting download: {self._total_tasks} item(s), quality "
                   f"'{quality}', output '{output_dir}'")
@@ -1615,7 +1866,13 @@ class MainWindow(QMainWindow):
         self._dl_thread.finished.connect(self._cleanup_download)
         self._dl_thread.start()
         self._update_button_states()
-        self.statusBar().showMessage("Downloading…")
+        self._set_status("Downloading…")
+
+    def _active_row(self) -> Optional[DownloadRow]:
+        for row in self._download_rows:
+            if getattr(row, "_state", "") in ("queued", "active"):
+                return row
+        return self._download_rows[-1] if self._download_rows else None
 
     @Slot(dict)
     def _on_progress(self, payload: Dict[str, Any]) -> None:
@@ -1635,7 +1892,14 @@ class MainWindow(QMainWindow):
             parts.append(f"{human_duration(payload['eta'])} left")
         if self._total_tasks > 1:
             parts.insert(0, f"{self._finished_tasks + 1} of {self._total_tasks}")
-        self.lbl_stats.setText("   •   ".join(parts))
+        stats = "   •   ".join(parts)
+        self.lbl_stats.setText(stats)
+
+        row = self._active_row()
+        if row is not None and percent is not None:
+            row.set_progress(float(percent), stats)
+        if payload.get("title"):
+            self._active_title = payload["title"]
 
     @Slot(dict)
     def _on_postproc(self, payload: Dict[str, Any]) -> None:
@@ -1650,9 +1914,45 @@ class MainWindow(QMainWindow):
         if status in self._counts:
             self._counts[status] += 1
         self._finished_tasks += 1
+
+        row = self._row_for_result(result)
+        if row is not None:
+            if status == STATUS_COMPLETED:
+                size = result.get("filesize") or 0
+                row.set_status("Completed", "ok", f"{human_bytes(size)} · {self._quality_label()}")
+                self._record_history(result)
+            elif status == STATUS_SKIPPED:
+                row.set_status("Skipped", "muted", "Already in your folder")
+                self._record_history(result)
+            elif status == STATUS_FAILED:
+                row.set_status("Failed", "bad", (result.get("error") or "")[:120])
+            else:
+                row.set_status("Cancelled", "muted", "")
+
         self._update_row_status(result)
         if self._total_tasks:
             self._set_bar(int(self._finished_tasks / self._total_tasks * 1000))
+
+    def _row_for_result(self, result: Dict[str, Any]) -> Optional[DownloadRow]:
+        index = result.get("index")
+        title = result.get("title") or ""
+        if index is not None:
+            row = self._row_by_key.get(str(index))
+            if row is not None:
+                return row
+        if title:
+            return self._row_by_key.get(title)
+        return None
+
+    def _record_history(self, result: Dict[str, Any]) -> None:
+        title = result.get("title") or "Video"
+        path = result.get("filepath") or ""
+        size = result.get("filesize") or 0
+        ext = Path(path).suffix.lstrip(".").upper() if path else (
+            "MP3" if self._is_audio_mode() else "MP4")
+        meta = f"{human_bytes(size)} · {ext} · {self._quality_label()}"
+        self._history.add(title, path, size, meta)
+        self._refresh_history()
 
     def _update_row_status(self, result: Dict[str, Any]) -> None:
         index = result.get("index")
@@ -1662,12 +1962,12 @@ class MainWindow(QMainWindow):
                     (title and entry.get("title") == title)
             if match:
                 labels = {
-                    STATUS_COMPLETED: ("Done", "#0f7a5a"),
-                    STATUS_SKIPPED: ("Skipped", "#6b7a93"),
-                    STATUS_FAILED: ("Failed", "#d92d20"),
-                    "cancelled": ("Cancelled", "#b45309"),
+                    STATUS_COMPLETED: ("Done", tokens()["success"]),
+                    STATUS_SKIPPED: ("Skipped", tokens()["muted"]),
+                    STATUS_FAILED: ("Failed", tokens()["danger"]),
+                    "cancelled": ("Cancelled", tokens()["warn"]),
                 }
-                text, color = labels.get(result.get("status"), ("—", "#333"))
+                text, color = labels.get(result.get("status"), ("—", tokens()["muted"]))
                 item = self.playlist_table.item(row, COL_STATUS)
                 if item:
                     item.setText(text)
@@ -1703,8 +2003,10 @@ class MainWindow(QMainWindow):
         for r in summary.get("results", []):
             if r.get("status") == STATUS_FAILED:
                 self._log(f"  FAILED: {r.get('title')} — {r.get('error')}")
-        self.statusBar().showMessage("Finished.")
+        self._set_status("Finished.", 6000)
+        self._set_bar(1000)
         self._update_button_states()
+        self._refresh_downloads_empty()
 
         if failed and not cancelled:
             self._show_download_errors(summary)
@@ -1717,13 +2019,13 @@ class MainWindow(QMainWindow):
     def _on_download_failed(self, message: str) -> None:
         self._log(f"Download job failed: {message}")
         self._set_hint(f"Download failed: {message}", "HintError")
-        self.statusBar().showMessage("Failed.")
+        self._set_status("Failed.")
         self._update_button_states()
         DetailsDialog(
             self,
             headline="Download failed",
             message=message,
-            hint="File ▸ Open logs folder keeps the full yt-dlp log.",
+            hint="Settings ▸ Open logs folder keeps the full yt-dlp log.",
         ).exec()
 
     @Slot()
@@ -1741,7 +2043,7 @@ class MainWindow(QMainWindow):
         if self._dl_worker is not None:
             self._log("Cancellation requested…")
             self.btn_cancel.setEnabled(False)
-            self.statusBar().showMessage("Cancelling…")
+            self._set_status("Cancelling…")
             self._dl_worker.cancel()
 
     # ------------------------------------------------------------------ #
@@ -1750,11 +2052,13 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _log(self, message: str) -> None:
         from datetime import datetime
+
         stamp = datetime.now().strftime("%H:%M:%S")
         self.log_view.appendPlainText(f"[{stamp}] {message}")
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
+        self._apply_dark_titlebar(current_theme() == "dark")
         if getattr(self, "_intro_played", False):
             return
         self._intro_played = True
@@ -1764,7 +2068,7 @@ class MainWindow(QMainWindow):
         effect = QGraphicsOpacityEffect(central)
         central.setGraphicsEffect(effect)
         intro = QPropertyAnimation(effect, b"opacity", self)
-        intro.setDuration(300)
+        intro.setDuration(320)
         intro.setStartValue(0.0)
         intro.setEndValue(1.0)
         intro.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -1792,8 +2096,6 @@ class MainWindow(QMainWindow):
             self._analyze_thread.quit()
             self._analyze_thread.wait(5000)
         if self._ytdlp_thread is not None:
-            # The update may be mid-download; it writes only to its own folder,
-            # so leaving it to finish would block closing the window.
             self._ytdlp_thread.quit()
             self._ytdlp_thread.wait(3000)
         self._save_settings()

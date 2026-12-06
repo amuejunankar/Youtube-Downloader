@@ -15,7 +15,7 @@
 
 #define AppName "YouTube Downloader"
 #ifndef AppVersion
-  #define AppVersion "1.3.8"
+  #define AppVersion "1.4.0"
 #endif
 #define AppPublisher "YouTube Downloader"
 #define AppExeName "YouTubeDownloader.exe"

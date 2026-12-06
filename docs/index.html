@@ -6,7 +6,7 @@
 <title>YouTube Downloader — Free video &amp; audio downloader for Windows and Android</title>
 <meta name="description" content="A fast, open-source YouTube downloader for Windows and Android. Save video up to 4K, extract MP3, and grab playlists. No ads, no account, no command line.">
 <link rel="canonical" href="https://amuejunankar.github.io/Youtube-Downloader/">
-<meta name="theme-color" content="#070b14">
+<meta name="theme-color" content="#08070f">
 <meta property="og:type" content="website">
 <meta property="og:title" content="YouTube Downloader — Windows &amp; Android">
 <meta property="og:description" content="Open-source YouTube downloader. 4K video, MP3 audio, playlists. Free for Windows and Android.">
@@ -31,7 +31,7 @@
   "name": "YouTube Downloader",
   "applicationCategory": "MultimediaApplication",
   "operatingSystem": "Windows 10, Windows 11, Android 7.0+",
-  "softwareVersion": "1.3.8",
+  "softwareVersion": "1.4.0",
   "description": "Open-source YouTube downloader for Windows and Android with 4K video, MP3 audio, and playlist support.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "downloadUrl": "https://github.com/amuejunankar/Youtube-Downloader/releases/latest"
@@ -74,6 +74,7 @@
       <span class="brand-name">YouTube<em>Downloader</em></span>
     </a>
     <nav class="nav" aria-label="Primary">
+      <a href="#look">The new look</a>
       <a href="#download">Download</a>
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
@@ -97,6 +98,7 @@
 
 <nav class="mobile-nav" id="mobile-nav" aria-label="Sections">
   <div class="wrap">
+    <a href="#look">The new look</a>
     <a href="#download">Download</a>
     <a href="#features">Features</a>
     <a href="#how">How it works</a>
@@ -107,9 +109,9 @@
 <main id="main">
   <section class="hero wrap">
     <div class="hero-copy">
-      <span class="pill reveal"><span class="pulse"></span> v<span id="version">1.3.8</span> &middot; Windows &amp; Android</span>
-      <h1 class="reveal">Save YouTube videos<br><span class="grad">the way you want.</span></h1>
-      <p class="lede reveal">A fast, free, open-source downloader for Windows and Android. Pick a quality, merge video and audio, extract MP3, or grab a whole playlist — no ads, no account, no command line.</p>
+      <span class="pill reveal"><span class="pulse"></span> v<span id="version">1.4.0</span> &middot; Windows &amp; Android</span>
+      <h1 class="reveal">A brand-new look<br><span class="grad">for every download.</span></h1>
+      <p class="lede reveal">Both apps have been rebuilt around one dark, violet design: a five-page Windows window, bottom navigation on Android, a live download queue, searchable history and a matching light theme. Still free, still open source, still no ads.</p>
       <div class="hero-cta reveal">
         <a class="btn btn-primary" data-asset="YouTubeDownloader-Installer.exe" href="https://github.com/amuejunankar/Youtube-Downloader/releases/latest/download/YouTubeDownloader-Installer.exe">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-windows"/></svg>
@@ -129,14 +131,12 @@
     </div>
 
     <div class="hero-visual reveal">
-      <span class="halo" aria-hidden="true"></span>
-      <div class="phone">
-        <span class="notch" aria-hidden="true"><i></i></span>
-        <img src="img/android.png" alt="YouTube Downloader Android app showing a selected video and download options" width="420" height="933" fetchpriority="high">
+      <div class="shot-frame">
+        <div class="shot-bar" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="shot">
+          <img src="img/win-home.png" alt="The redesigned Windows app: a violet sidebar with Home, Downloads, History, Settings and About, a hero headline, a link field and recent downloads." width="1220" height="800" fetchpriority="high">
+        </div>
       </div>
-      <span class="chip chip-a"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-film"/></svg>1080p &amp; 4K</span>
-      <span class="chip chip-b"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-music"/></svg>MP3 audio</span>
-      <span class="chip chip-c"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list"/></svg>Playlists</span>
     </div>
   </section>
 
@@ -152,15 +152,41 @@
   <section class="wrap">
     <div class="whatsnew reveal">
       <div class="whatsnew-copy">
-        <span class="badge">New in <span data-tag>1.3.8</span></span>
-                <h2>A smoother, more modern app</h2>
-                <p>Both apps were rebuilt around motion: sections glide open instead of snapping, the progress bar eases to each new value, and Android fades its cards in as the app starts. What you can download has not changed — only how the apps feel.</p>
+        <span class="badge">New in <span data-tag>1.4.0</span></span>
+        <h2>The apps, redesigned from the ground up</h2>
+        <p>Both apps now share one design language: deep indigo surfaces, violet gradients and rounded cards, with motion on every transition. The Windows window gained a real navigation rail and the Android app gained bottom navigation — the downloader underneath is unchanged.</p>
       </div>
       <ul class="whatsnew-list">
-                <li><strong>Windows: animated panels</strong>More options, the playlist list and the progress block expand and fade in, and the download bar eases to every new value instead of jumping.</li>
-                <li><strong>Android: motion built in</strong>Cards lift into place on launch, the video preview grows in once a link is analysed, and progress animates as it downloads.</li>
-                <li><strong>Same honest downloads</strong>Every release still ships SHA-256 checksums beside the binaries, and the Windows signing step still runs as soon as a certificate is configured.</li>
+        <li><strong>Windows: five pages, one window</strong>Home, Downloads, History, Settings and About in a permanent sidebar. The queue reports per-item progress and speed, history is searchable, and the light/dark switch is one click away.</li>
+        <li><strong>Android: bottom navigation</strong>Four Material 3 pages with matching cards, filter chips on Downloads, a saved history list, and a Light / Dark / System choice that persists.</li>
+        <li><strong>Same honest downloads</strong>4K, MP3, playlists, per-item status and bundled FFmpeg all work exactly as before. Every release still ships SHA-256 checksums beside the binaries.</li>
       </ul>
+    </div>
+  </section>
+
+  <section id="look" class="section wrap">
+    <div class="section-head reveal">
+      <span class="eyebrow">The new look</span>
+      <h2>One design, from desktop to phone</h2>
+      <p>Real screenshots of the Windows app, taken from the 1.4.0 build.</p>
+    </div>
+    <div class="gallery">
+      <figure class="shot-card reveal shot-wide">
+        <img src="img/win-home.png" alt="Windows home page: gradient hero headline, link field, format and quality pickers and recent downloads." width="1220" height="800" loading="lazy">
+        <figcaption><strong>Home</strong>A permanent sidebar, a gradient hero and the link field that starts everything.</figcaption>
+      </figure>
+      <figure class="shot-card reveal">
+        <img src="img/win-downloads.png" alt="Windows downloads page showing four queued items with individual progress bars, speed and status." width="1220" height="800" loading="lazy">
+        <figcaption><strong>Downloads</strong>Every item in the queue gets its own animated bar, speed and status.</figcaption>
+      </figure>
+      <figure class="shot-card reveal">
+        <img src="img/win-history.png" alt="Windows history page with a search field and finished downloads showing size, format and date." width="1220" height="800" loading="lazy">
+        <figcaption><strong>History</strong>Finished files stay one search away, with size, format and completion time.</figcaption>
+      </figure>
+      <figure class="shot-card reveal shot-wide">
+        <img src="img/win-home-light.png" alt="The same Windows home page in the light theme: white cards on a soft lavender background." width="1220" height="800" loading="lazy">
+        <figcaption><strong>Light theme</strong>The whole window switches palette, including the sidebar and the painted tiles of recent files.</figcaption>
+      </figure>
     </div>
   </section>
 
@@ -249,7 +275,7 @@
       <article class="feature reveal">
         <span class="feat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-phone"/></svg></span>
         <h3>Made for each screen</h3>
-        <p>A responsive desktop window and a Material 3 Android app, sharing the same open-source engine.</p>
+        <p>A five-page desktop window and a Material 3 Android app share one design language and the same open-source engine.</p>
       </article>
     </div>
   </section>

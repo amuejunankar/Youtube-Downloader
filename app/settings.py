@@ -26,6 +26,8 @@ DEFAULTS: Dict[str, Any] = {
     "auto_update_ytdlp": True,     # check PyPI for a newer yt-dlp on launch
     "embed_thumbnail": False,
     "embed_metadata": True,
+    "theme": "dark",              # dark | light | system
+    "show_notifications": True,
     "write_subs": False,
     "audio_format": "mp3",
     "cookie_file": "",

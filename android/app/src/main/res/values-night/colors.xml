@@ -1,24 +1,30 @@
 <resources>
     <!-- Brand -->
-    <color name="brand">#8FB4FF</color>
-    <color name="brand_dark">#4F8CFF</color>
-    <color name="brand_accent">#C4A6FF</color>
-    <color name="brand_container">#1B3A75</color>
-    <color name="on_brand_container">#D8E6FF</color>
+    <color name="brand">#8E72FF</color>
+    <color name="brand_dark">#7C5CFF</color>
+    <color name="brand_accent">#C58BFF</color>
+    <color name="brand_container">#2A2258</color>
+    <color name="on_brand_container">#E4DAFF</color>
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
+    <color name="record_red">#FF2D55</color>
+    <color name="record_red_dark">#C81E8C</color>
 
-    <!-- Surfaces: brand navy, never pure black -->
-    <color name="surface">#101A2F</color>
-    <color name="surface_container">#16213A</color>
-    <color name="surface_container_low">#131C31</color>
-    <color name="surface_container_high">#1E2A45</color>
-    <color name="surface_container_highest">#24304C</color>
-    <color name="surface_variant">#24304C</color>
+    <!-- Surfaces: deep indigo, never pure black -->
+    <color name="surface">#08070F</color>
+    <color name="surface_container">#15122B</color>
+    <color name="surface_container_low">#15122B</color>
+    <color name="surface_container_high">#1B1737</color>
+    <color name="surface_container_highest">#221C45</color>
+    <color name="surface_variant">#221C45</color>
+    <color name="hero_top">#241543</color>
+    <color name="hero_bottom">#3A1B6B</color>
 
     <!-- Content -->
-    <color name="on_surface">#E7EDFB</color>
-    <color name="on_surface_variant">#A9B8D4</color>
-    <color name="outline">#6C7B98</color>
-    <color name="outline_variant">#2C3A57</color>
+    <color name="on_surface">#F4F2FF</color>
+    <color name="on_surface_variant">#A49CCF</color>
+    <color name="outline">#756DA3</color>
+    <color name="outline_variant">#2A2350</color>
+    <color name="success">#3EE08F</color>
+    <color name="danger">#FF6B8A</color>
 </resources>

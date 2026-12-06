@@ -142,9 +142,12 @@ def test_details_dialog_is_readable_and_shows_reason(qt_app):
     assert "HTTP Error 403" in message
 
     dlg = DetailsDialog(None, headline=headline, message=message, hint=hint)
-    # The body text must be dark on the dialog's own light background, whatever
-    # the operating system theme is.
+    # The dialog paints its own themed background and sets an explicit text
+    # colour, so the message stays readable whatever the OS theme is: assert a
+    # strong contrast between the two instead of one fixed palette.
     palette = dlg.palette()
-    assert palette.color(QPalette.ColorRole.Window).lightness() > 200
+    background = palette.color(QPalette.ColorRole.Window)
+    foreground = palette.color(QPalette.ColorRole.WindowText)
+    assert abs(background.lightness() - foreground.lightness()) > 120
     labels = dlg.findChildren(QLabel)
     assert any("HTTP Error 403" in label.text() for label in labels)
