@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -87,13 +88,24 @@ def fetch() -> int:
         expected = tmp_dir / "ffmpeg.zip.sha256"
 
         print(f"Downloading {BUILD_URL}")
-        download(BUILD_URL, archive)
-        download(SUM_URL, expected)
-
-        want = expected.read_text(encoding="utf-8").split()[0].strip().lower()
-        got = sha256(archive)
+        want = got = ""
+        for attempt in range(1, 4):
+            download(BUILD_URL, archive)
+            download(SUM_URL, expected)
+            want = expected.read_text(encoding="utf-8").split()[0].strip().lower()
+            got = sha256(archive)
+            if want == got:
+                break
+            # gyan.dev rotates its release alias: the archive and its .sha256
+            # can briefly disagree while a new build rolls out, and a retry
+            # usually lands on a matching pair.
+            print(f"Checksum mismatch on attempt {attempt}: expected {want}, "
+                  f"got {got}", file=sys.stderr)
+            if attempt < 3:
+                time.sleep(5 * attempt)
         if want != got:
-            print(f"Checksum mismatch: expected {want}, got {got}", file=sys.stderr)
+            print("Giving up: the archive does not match its published checksum",
+                  file=sys.stderr)
             return 1
 
         with zipfile.ZipFile(archive) as zf:
