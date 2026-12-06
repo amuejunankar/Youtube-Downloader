@@ -43,7 +43,7 @@
     <string name="download_folder_value">Movies/YouTube Downloader</string>
     <string name="auto_analyze">Analyze pasted links automatically</string>
     <string name="about_version">Version</string>
-    <string name="about_version_value">1.4.0</string>
+    <string name="about_version_value">1.4.1</string>
 
     <string name="section_link">Video link</string>
     <string name="section_video">Selected video</string>
