@@ -122,6 +122,19 @@ def test_download_worker_empty_tasks_fails(qt_app):
     assert errors and "no videos" in errors[0].lower()
 
 
+def test_theme_colours_parse_including_rgba(qt_app):
+    from app.theme import THEMES
+    from app.widgets import _c
+
+    for name, palette in THEMES.items():
+        glass = _c(palette["glass"])
+        # A valid parse keeps the alpha: an opaque black fallback claimed the
+        # sidebar hover pill and hid the label underneath it.
+        assert glass.isValid(), name
+        assert glass.alpha() < 40, (name, glass.alpha())
+    assert _c("#151234").name() == "#151234"
+
+
 def test_details_dialog_is_readable_and_shows_reason(qt_app):
     from PySide6.QtGui import QPalette
     from PySide6.QtWidgets import QLabel

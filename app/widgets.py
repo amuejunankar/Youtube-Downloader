@@ -40,7 +40,21 @@ from .theme import current_theme, play_logo, tokens
 
 
 def _c(value: str) -> QColor:
-    return QColor(value)
+    """A token colour: hex, or the CSS rgba() form used for glass and shadows.
+
+    QColor does not understand rgba(), and an unparsed colour comes out opaque
+    black, which painted black pills behind dark text.
+    """
+    text = str(value).strip()
+    if text.lower().startswith(("rgba(", "rgb(")) and text.endswith(")"):
+        parts = [p.strip() for p in text[text.index("(") + 1:-1].split(",")]
+        try:
+            r, g, b = (max(0, min(255, int(round(float(p))))) for p in parts[:3])
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+            return QColor(r, g, b, max(0, min(255, round(a * 255))))
+        except (ValueError, IndexError):
+            pass
+    return QColor(text)
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:
