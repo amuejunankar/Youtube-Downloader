@@ -39,7 +39,7 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
-SUM_URL = BUILD_URL + ".sha256"
+USER_AGENT = "YouTube-Downloader-build (+https://github.com/amuejunankar/Youtube-Downloader)"
 BINARIES = ("ffmpeg.exe", "ffprobe.exe")
 
 
@@ -75,9 +75,12 @@ def already_present() -> bool:
     return all(runs(target_dir() / name, name.split(".")[0]) for name in BINARIES)
 
 
-def download(url: str, destination: Path) -> None:
-    with urllib.request.urlopen(url, timeout=120) as response, open(destination, "wb") as fh:
+def download(url: str, destination: Path) -> str:
+    """Fetch *url*; return the URL the redirects finally landed on."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=120) as response, open(destination, "wb") as fh:
         shutil.copyfileobj(response, fh)
+        return response.geturl() or url
 
 
 def fetch() -> int:
@@ -90,15 +93,17 @@ def fetch() -> int:
         print(f"Downloading {BUILD_URL}")
         want = got = ""
         for attempt in range(1, 4):
-            download(BUILD_URL, archive)
-            download(SUM_URL, expected)
+            # The "release" alias redirects to the versioned archive. Pair the
+            # checksum with that exact file: during a rollover a CDN edge can
+            # serve an older archive against the alias's newer .sha256, and a
+            # retry then almost always lands on a matching pair.
+            resolved = download(BUILD_URL, archive)
+            download(resolved + ".sha256", expected)
             want = expected.read_text(encoding="utf-8").split()[0].strip().lower()
             got = sha256(archive)
             if want == got:
+                print(f"Checksum ok: {want}")
                 break
-            # gyan.dev rotates its release alias: the archive and its .sha256
-            # can briefly disagree while a new build rolls out, and a retry
-            # usually lands on a matching pair.
             print(f"Checksum mismatch on attempt {attempt}: expected {want}, "
                   f"got {got}", file=sys.stderr)
             if attempt < 3:
