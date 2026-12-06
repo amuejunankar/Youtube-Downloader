@@ -590,6 +590,7 @@ class DownloadService:
             "socket_timeout": 30,
             "retries": 3,
             "fragment_retries": 5,
+            "cachedir": False,           # never write to a (possibly protected) cache dir
             "logger": self._ydl_logger(),
         }
         if self.ffmpeg.usable and self.ffmpeg.ffmpeg:
@@ -744,6 +745,7 @@ class DownloadService:
                 result.duration = info.get("duration")
                 result.formats = info.get("formats") or []
             except Exception as exc:  # noqa: BLE001
+                self._log(f"Raw analysis error: {exc!r}")
                 msg = _friendly_error(exc)
                 result.video_error = msg
                 if kind == KIND_VIDEO:
@@ -766,6 +768,7 @@ class DownloadService:
                 elif entries:
                     result.error = None
             except Exception as exc:  # noqa: BLE001
+                self._log(f"Raw analysis error: {exc!r}")
                 msg = _friendly_error(exc)
                 result.error = (result.error + " | " + msg) if result.error else msg
         return result
@@ -1203,7 +1206,9 @@ def _friendly_error(exc: Exception) -> str:
         return "The destination drive is out of space."
     if "permission denied" in low or "access is denied" in low \
             or "read-only file system" in low:
-        return "Permission denied writing to the output folder."
+        return ("Permission denied: the app could not write to a needed location "
+                "(check the download folder and that the app is allowed to write "
+                "there).")
     if "ffmpeg" in low:
         return (
             "FFmpeg could not finish the download (it handles merging video "

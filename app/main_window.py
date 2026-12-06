@@ -1505,6 +1505,26 @@ class MainWindow(QMainWindow):
             return
 
         if self._analysis is None or self._analysis_url != url:
+            # Validate the destination before spending time analysing the link:
+            # a read-only / missing output folder used to surface as a confusing
+            # "Could not read the link" permission error during analysis.
+            output_dir = self.output_edit_path()
+            if output_dir:
+                try:
+                    ensure_dir(output_dir)
+                except OSError as exc:
+                    QMessageBox.critical(
+                        self, "Download folder",
+                        f"Cannot create the download folder:\n{output_dir}\n\n{exc}",
+                    )
+                    return
+                if not is_writable_dir(output_dir):
+                    QMessageBox.critical(
+                        self, "Download folder",
+                        f"The download folder is not writable:\n{output_dir}\n\n"
+                        f"Choose a writable folder in Settings and try again.",
+                    )
+                    return
             self._pending_download = True
             self._start_analysis(url)
             return
