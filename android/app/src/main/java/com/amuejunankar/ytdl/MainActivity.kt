@@ -147,6 +147,15 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putString("format", binding.formatInput.text.toString()).apply()
             binding.settingsFormat.setText(binding.formatInput.text.toString(), false)
         }
+        listOf(
+            binding.formatInput,
+            binding.qualityInput,
+            binding.settingsFormat,
+            binding.settingsQuality,
+        ).forEach { field ->
+            field.setOnClickListener { field.showDropDown() }
+            field.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) field.showDropDown() }
+        }
         binding.qualityInput.setOnItemClickListener { _, _, _, _ ->
             prefs.edit().putString("quality", binding.qualityInput.text.toString()).apply()
             binding.settingsQuality.setText(binding.qualityInput.text.toString(), false)
@@ -166,6 +175,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.versionValue.text = versionName()
         binding.legalNote.text = getString(R.string.legal_note)
+        binding.resetEngineButton.setOnClickListener {
+            Engine.reset(this)
+            toast(getString(R.string.engine_starting))
+        }
     }
 
     private fun versionName(): String = runCatching {

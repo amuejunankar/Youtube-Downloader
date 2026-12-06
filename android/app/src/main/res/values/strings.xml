@@ -79,4 +79,5 @@
     <string name="notification_failed">Download failed</string>
 
     <string name="legal_note">Only download content you own or are authorised to download.</string>
+    <string name="reset_engine">Reset downloader engine</string>
 </resources>

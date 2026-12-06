@@ -156,7 +156,7 @@
                         android:layout_weight="1"
                         android:hint="@string/default_format">
 
-                        <AutoCompleteTextView
+                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
                             android:id="@+id/formatInput"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -170,7 +170,7 @@
                         android:layout_weight="1"
                         android:hint="@string/quality">
 
-                        <AutoCompleteTextView
+                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
                             android:id="@+id/qualityInput"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -632,7 +632,7 @@
                                 android:layout_weight="1"
                                 android:hint="@string/default_format">
 
-                                <AutoCompleteTextView
+                                <com.google.android.material.textfield.MaterialAutoCompleteTextView
                                     android:id="@+id/settingsFormat"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
@@ -646,7 +646,7 @@
                                 android:layout_weight="1"
                                 android:hint="@string/default_quality">
 
-                                <AutoCompleteTextView
+                                <com.google.android.material.textfield.MaterialAutoCompleteTextView
                                     android:id="@+id/settingsQuality"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
@@ -747,6 +747,14 @@
                             android:textAppearance="@style/TextAppearance.App.RowMeta" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/resetEngineButton"
+                    style="@style/Widget.App.Button.Outlined"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/reset_engine" />
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
     </FrameLayout>
