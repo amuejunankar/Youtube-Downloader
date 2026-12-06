@@ -1,8 +1,8 @@
 """Generate ``assets/app.ico`` from the in-app logo.
 
-The logo is drawn by :meth:`app.main_window.MainWindow._make_logo_pixmap`, so
-the icon shown in the taskbar/window and the icon embedded in the built
-executable stay identical. Run this before a PyInstaller build:
+The logo is drawn by :func:`app.theme.play_logo`, the same painter the window
+uses, so the taskbar icon and the icon embedded in the built executable stay
+identical. Run this before a PyInstaller build:
 
     python scripts/make_icon.py
 """
@@ -22,13 +22,13 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 
-from app.main_window import MainWindow  # noqa: E402
+from app.theme import play_logo  # noqa: E402
 
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
 def _png_bytes(size: int) -> bytes:
-    pixmap = MainWindow._make_logo_pixmap(size)
+    pixmap = play_logo(size)
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
