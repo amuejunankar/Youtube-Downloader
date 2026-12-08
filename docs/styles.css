@@ -1298,8 +1298,7 @@ svg {
   .cta-actions .btn { flex: 1 1 100%; }
   .footer { margin-top: 74px; }
   .footer-bottom { flex-direction: column; align-items: flex-start; gap: 6px; }
-  .hero-cta .btn { flex: 1 1 100%; justify-content: center; }
-  .btn-label { text-align: center; align-items: center; }
+  .hero-cta .btn { flex: 1 1 100%; }
   .checklist { gap: 8px 16px; }
 }
 
