@@ -95,7 +95,6 @@
   const root = document.documentElement;
   const toggle = document.getElementById("theme-toggle");
   const themeMeta = document.querySelector('meta[name="theme-color"]');
-  const media = window.matchMedia("(prefers-color-scheme: light)");
 
   const applyTheme = (theme, persist) => {
     root.dataset.theme = theme;
@@ -122,7 +121,9 @@
     /* storage disabled */
   }
 
-  applyTheme(savedTheme || (media.matches ? "light" : "dark"), false);
+  // Dark is the site's own look; the toggle still switches a visitor to light
+  // and that choice is remembered.
+  applyTheme(savedTheme || "dark", false);
 
   if (toggle) {
     toggle.addEventListener("click", () => {
