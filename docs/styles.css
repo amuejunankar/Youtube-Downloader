@@ -295,7 +295,8 @@ svg {
   box-shadow: 0 0 22px rgba(0, 229, 255, 0.55);
 }
 
-.logo svg { width: 22px; height: 22px; stroke-width: 0; }
+.logo svg { width: 22px; height: 22px; }
+.logo svg path { fill: currentColor; stroke: none; }
 
 .brand-name {
   display: inline-flex;
@@ -1304,7 +1305,13 @@ svg {
 @media (max-width: 420px) {
   .hero-cta .btn { padding: 12px 14px; }
   .btn { font-size: 0.9rem; }
-  .icon-btn { width: 36px; height: 36px; }
+  .header-inner { gap: 10px; }
+  .brand { gap: 8px; }
+  .logo { width: 34px; height: 34px; }
+  .logo svg { width: 19px; height: 19px; }
+  .brand-name { font-size: 0.78rem; gap: 4px; }
+  .header-actions { gap: 6px; }
+  .icon-btn { width: 34px; height: 34px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
