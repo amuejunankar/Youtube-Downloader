@@ -3,7 +3,7 @@
 
   const OWNER = "amuejunankar";
   const REPO = "Youtube-Downloader";
-  const TAG = "1.4.2";
+  const TAG = "1.5.0";
 
   const repoUrl = `https://github.com/${OWNER}/${REPO}`;
   // Windows builds are rebuilt by the "Build Windows app and installer"
@@ -99,7 +99,7 @@
 
   const applyTheme = (theme, persist) => {
     root.dataset.theme = theme;
-    if (themeMeta) themeMeta.content = theme === "light" ? "#f4f7ff" : "#070b14";
+    if (themeMeta) themeMeta.content = theme === "light" ? "#eef3f8" : "#05070c";
     if (toggle) {
       toggle.setAttribute(
         "aria-label",

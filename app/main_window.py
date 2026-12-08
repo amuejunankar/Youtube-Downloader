@@ -63,6 +63,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -88,7 +89,15 @@ from .format_service import (
 from .history import HistoryStore
 from .icons import draw_icon, icon
 from .settings import Settings
-from .theme import apply_theme, current_theme, stylesheet, play_logo, play_logo_icon, tokens
+from .theme import (
+    ACCENT_LABELS,
+    apply_theme,
+    current_theme,
+    stylesheet,
+    play_logo,
+    play_logo_icon,
+    tokens,
+)
 from .utils import (
     FFmpegStatus,
     classify_url,
@@ -114,10 +123,13 @@ from .widgets import (
     Pill,
     SearchInput,
     SegmentedControl,
+    SmoothScrollArea,
     ThumbTile,
+    Toast,
     ToggleSwitch,
     Wordmark,
     _c,
+    stagger_reveal,
 )
 from .workers import AnalyzeWorker, DownloadWorker, YtdlpUpdateWorker
 
@@ -486,7 +498,9 @@ class MainWindow(QMainWindow):
             theme = str(self.settings.get("theme") or "dark")
             if theme == "system":
                 theme = self._system_theme()
-            apply_theme(app, theme)
+            apply_theme(app, theme, str(self.settings.get("accent") or "violet"))
+            app.setProperty("ytdl_reduce_motion",
+                            bool(self.settings.get("reduce_motion", False)))
 
         root = QWidget()
         root.setObjectName("Root")
@@ -520,7 +534,7 @@ class MainWindow(QMainWindow):
         body = QVBoxLayout(content)
         body.setContentsMargins(30, 26, 30, 28)
         body.setSpacing(16)
-        scroll = QScrollArea()
+        scroll = SmoothScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -842,6 +856,28 @@ class MainWindow(QMainWindow):
         browse.clicked.connect(self._on_browse)
         folder_lay.addWidget(browse)
         dl_lay.addWidget(_setting_row("Download folder", folder_row))
+
+        self.embed_metadata_switch = ToggleSwitch()
+        self.embed_metadata_switch.toggled.connect(self._on_embed_metadata)
+        dl_lay.addWidget(_setting_row("Embed metadata", self.embed_metadata_switch,
+                                      "Write title, artist and cover details into the file"))
+
+        self.embed_thumbnail_switch = ToggleSwitch()
+        self.embed_thumbnail_switch.toggled.connect(self._on_embed_thumbnail)
+        dl_lay.addWidget(_setting_row("Embed thumbnail", self.embed_thumbnail_switch,
+                                      "Add the video thumbnail as cover art"))
+
+        self.retries_spin = QSpinBox()
+        self.retries_spin.setRange(1, 10)
+        self.retries_spin.valueChanged.connect(self._on_retries)
+        dl_lay.addWidget(_setting_row("Retries", self.retries_spin,
+                                      "Attempts per download when the network drops"))
+
+        self.fragments_spin = QSpinBox()
+        self.fragments_spin.setRange(1, 8)
+        self.fragments_spin.valueChanged.connect(self._on_fragments)
+        dl_lay.addWidget(_setting_row("Parallel fragments", self.fragments_spin,
+                                      "Higher is faster; lower avoids YouTube throttling"))
         body.addWidget(download_card)
 
         general_card = Card()
@@ -868,7 +904,40 @@ class MainWindow(QMainWindow):
         self.auto_update_switch.toggled.connect(self._on_auto_update)
         gen_lay.addWidget(_setting_row("Auto check for updates", self.auto_update_switch,
                                        "Look for a newer yt-dlp once per day"))
+
+        self.accent_combo = QComboBox()
+        self.accent_combo.setMinimumWidth(170)
+        for key, label in ACCENT_LABELS.items():
+            self.accent_combo.addItem(label, key)
+        self.accent_combo.currentIndexChanged.connect(self._on_accent)
+        gen_lay.addWidget(_setting_row("Accent colour", self.accent_combo,
+                                       "Recolour buttons, links and highlights"))
+
+        self.reduce_motion_switch = ToggleSwitch()
+        self.reduce_motion_switch.toggled.connect(self._on_reduce_motion)
+        gen_lay.addWidget(_setting_row("Reduce motion", self.reduce_motion_switch,
+                                       "Turn off slides and fades for a calmer UI"))
         body.addWidget(general_card)
+
+        after_card = Card()
+        after_lay = QVBoxLayout(after_card)
+        after_lay.setContentsMargins(20, 16, 20, 16)
+        after_lay.setSpacing(2)
+        head_after = QLabel("After a download")
+        head_after.setObjectName("H2")
+        after_lay.addWidget(head_after)
+        after_lay.addSpacing(6)
+
+        self.auto_open_file_switch = ToggleSwitch()
+        self.auto_open_file_switch.toggled.connect(self._on_auto_open_file)
+        after_lay.addWidget(_setting_row("Open the finished file", self.auto_open_file_switch,
+                                         "Play it in your default media app"))
+
+        self.auto_open_folder_switch = ToggleSwitch()
+        self.auto_open_folder_switch.toggled.connect(self._on_auto_open_folder)
+        after_lay.addWidget(_setting_row("Open the download folder", self.auto_open_folder_switch,
+                                         "Show the folder when a batch finishes"))
+        body.addWidget(after_card)
 
         engine_card = Card()
         eng_lay = QVBoxLayout(engine_card)
@@ -1020,12 +1089,12 @@ class MainWindow(QMainWindow):
             return
         page = self.pages.widget(index)
         self.pages.setCurrentIndex(index)
-        if page is None or not self.isVisible():
+        if page is None or not self.isVisible() or not self._animations_enabled():
             return
         effect = QGraphicsOpacityEffect(page)
         page.setGraphicsEffect(effect)
         anim = QPropertyAnimation(effect, b"opacity", self)
-        anim.setDuration(190)
+        anim.setDuration(240)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -1057,7 +1126,7 @@ class MainWindow(QMainWindow):
         resolved = self._system_theme() if key == "system" else key
         app = QApplication.instance()
         if isinstance(app, QApplication):
-            apply_theme(app, resolved)
+            apply_theme(app, resolved, str(self.settings.get("accent") or "violet"))
         self.sidebar.set_dark(resolved == "dark")
         for button in self.findChildren(QPushButton):
             button.update()
@@ -1087,6 +1156,59 @@ class MainWindow(QMainWindow):
         self.sidebar.set_status(text)
         if timeout_ms:
             QTimer.singleShot(timeout_ms, lambda: self.sidebar.set_status(""))
+
+    def _animations_enabled(self) -> bool:
+        return not bool(self.settings.get("reduce_motion", False))
+
+    def _toast(self, text: str, kind: str = "info") -> None:
+        """Slide a short notification into the top-right corner."""
+        parent = self.centralWidget()
+        if parent is None or not text:
+            return
+        try:
+            Toast(parent, text, kind).show_toast(animate=self._animations_enabled())
+        except Exception:
+            pass
+
+    def _open_file(self, path: str) -> None:
+        """Open a downloaded file in the user's default media app."""
+        if not path:
+            return
+        target = Path(path)
+        if not target.is_file():
+            self._open_folder(str(target.parent) if str(target.parent) else self.output_edit_path())
+            return
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(target))  # noqa: S606 - user chosen file
+            else:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        except Exception as exc:
+            QMessageBox.warning(self, "Cannot open file", f"{target}\n\n{exc}")
+
+    def _open_file_folder(self, path: str) -> None:
+        folder = str(Path(path).parent) if path else self.output_edit_path()
+        self._open_folder(folder)
+
+    def _open_download_row(self, row: DownloadRow) -> None:
+        path = getattr(row, "file_path", "")
+        if path and Path(path).is_file():
+            self._open_file(path)
+        else:
+            self._open_output_folder()
+
+    def _maybe_auto_open(self, path: str) -> None:
+        if getattr(self, "_auto_opened", False):
+            return
+        if self.settings.get("auto_open_file", False) and path:
+            self._auto_opened = True
+            QTimer.singleShot(350, lambda p=path: self._open_file(p))
+        elif self.settings.get("auto_open_folder", False):
+            self._auto_opened = True
+            QTimer.singleShot(350, self._open_output_folder)
 
     @Slot(bool)
     def _on_toggle_more(self, checked: bool) -> None:
@@ -1139,9 +1261,14 @@ class MainWindow(QMainWindow):
             self.recent_row.addWidget(hint)
             self.recent_row.addStretch(1)
             return
+        cards = []
         for entry in entries:
-            self.recent_row.addWidget(self._recent_card(entry))
+            card = self._recent_card(entry)
+            self.recent_row.addWidget(card)
+            cards.append(card)
         self.recent_row.addStretch(1)
+        if cards and self._animations_enabled():
+            stagger_reveal(cards)
 
     def _recent_card(self, entry: dict) -> QWidget:
         card = Card()
@@ -1158,6 +1285,15 @@ class MainWindow(QMainWindow):
         meta.setObjectName("RowMeta")
         lay.addWidget(title)
         lay.addWidget(meta)
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addStretch(1)
+        path = entry.get("path") or ""
+        open_btn = QPushButton("Open")
+        open_btn.setObjectName("Link")
+        open_btn.clicked.connect(lambda _=False, p=path: self._open_file(p))
+        actions.addWidget(open_btn)
+        lay.addLayout(actions)
         return card
 
     def _refresh_history(self, *_args) -> None:
@@ -1166,7 +1302,8 @@ class MainWindow(QMainWindow):
         entries = self._history.search(query)
         for entry in entries:
             row = HistoryRow(entry)
-            row.open_clicked.connect(lambda e=entry: self._open_record_folder(e))
+            row.open_file_clicked.connect(self._open_file)
+            row.open_folder_clicked.connect(self._open_file_folder)
             self.history_list.addWidget(row)
         self.history_empty.setVisible(not entries)
         self.history_empty.setText(
@@ -1217,6 +1354,33 @@ class MainWindow(QMainWindow):
         self.auto_update_switch.set_checked_silently(
             bool(self.settings.get("auto_update_ytdlp", True))
         )
+        self.embed_metadata_switch.set_checked_silently(
+            bool(self.settings.get("embed_metadata", True)))
+        self.embed_thumbnail_switch.set_checked_silently(
+            bool(self.settings.get("embed_thumbnail", False)))
+        self.auto_open_file_switch.set_checked_silently(
+            bool(self.settings.get("auto_open_file", False)))
+        self.auto_open_folder_switch.set_checked_silently(
+            bool(self.settings.get("auto_open_folder", False)))
+        self.reduce_motion_switch.set_checked_silently(
+            bool(self.settings.get("reduce_motion", False)))
+        for spin, key, fallback in (
+            (self.retries_spin, "retries", 3),
+            (self.fragments_spin, "concurrent_fragments", 2),
+        ):
+            spin.blockSignals(True)
+            spin.setValue(int(self.settings.get(key, fallback)))
+            spin.blockSignals(False)
+        self.accent_combo.blockSignals(True)
+        accent_index = self.accent_combo.findData(
+            str(self.settings.get("accent") or "violet"))
+        if accent_index >= 0:
+            self.accent_combo.setCurrentIndex(accent_index)
+        self.accent_combo.blockSignals(False)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setProperty("ytdl_reduce_motion",
+                            bool(self.settings.get("reduce_motion", False)))
         self._on_format_changed()
         self._refresh_ytdlp_indicator()
         self._update_saved_label()
@@ -1244,6 +1408,14 @@ class MainWindow(QMainWindow):
             "skip_existing": self.chk_skip_existing.isChecked(),
             "auto_update_ytdlp": self.auto_update_switch.isChecked(),
             "show_notifications": self.notify_switch.isChecked(),
+            "accent": self.accent_combo.currentData() or "violet",
+            "reduce_motion": self.reduce_motion_switch.isChecked(),
+            "auto_open_file": self.auto_open_file_switch.isChecked(),
+            "auto_open_folder": self.auto_open_folder_switch.isChecked(),
+            "embed_metadata": self.embed_metadata_switch.isChecked(),
+            "embed_thumbnail": self.embed_thumbnail_switch.isChecked(),
+            "retries": self.retries_spin.value(),
+            "concurrent_fragments": self.fragments_spin.value(),
             "window_geometry": geometry,
         })
         self.settings.save()
@@ -1267,6 +1439,43 @@ class MainWindow(QMainWindow):
 
     def _on_auto_update(self, checked: bool) -> None:
         self.settings.set("auto_update_ytdlp", bool(checked))
+        self._save_settings()
+
+    def _on_accent(self, *_args) -> None:
+        key = self.accent_combo.currentData() or "violet"
+        self.settings.set("accent", key)
+        self._set_theme(str(self.settings.get("theme") or "dark"), remember=True)
+        self._toast("Accent updated")
+
+    def _on_reduce_motion(self, checked: bool) -> None:
+        self.settings.set("reduce_motion", bool(checked))
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setProperty("ytdl_reduce_motion", bool(checked))
+        self._save_settings()
+
+    def _on_auto_open_file(self, checked: bool) -> None:
+        self.settings.set("auto_open_file", bool(checked))
+        self._save_settings()
+
+    def _on_auto_open_folder(self, checked: bool) -> None:
+        self.settings.set("auto_open_folder", bool(checked))
+        self._save_settings()
+
+    def _on_embed_metadata(self, checked: bool) -> None:
+        self.settings.set("embed_metadata", bool(checked))
+        self._save_settings()
+
+    def _on_embed_thumbnail(self, checked: bool) -> None:
+        self.settings.set("embed_thumbnail", bool(checked))
+        self._save_settings()
+
+    def _on_retries(self, value: int) -> None:
+        self.settings.set("retries", int(value))
+        self._save_settings()
+
+    def _on_fragments(self, value: int) -> None:
+        self.settings.set("concurrent_fragments", int(value))
         self._save_settings()
 
     def _open_github(self) -> None:
@@ -1798,7 +2007,7 @@ class MainWindow(QMainWindow):
     def _new_download_row(self, title: str, meta: str) -> DownloadRow:
         row = DownloadRow(title, meta)
         row.cancel_clicked.connect(self._on_cancel)
-        row.open_clicked.connect(self._open_output_folder)
+        row.open_clicked.connect(lambda r=row: self._open_download_row(r))
         self._download_rows.append(row)
         self.downloads_list.addWidget(row)
         self._refresh_downloads_empty()
@@ -1853,6 +2062,7 @@ class MainWindow(QMainWindow):
         self._finished_tasks = 0
         self._counts = {"completed": 0, "skipped": 0, "failed": 0, "cancelled": 0}
         self._row_by_key = {}
+        self._auto_opened = False
 
         meta = f"{'MP3' if self._is_audio_mode() else 'MP4'} · {self._quality_label()}"
         for task in tasks:
@@ -1938,12 +2148,16 @@ class MainWindow(QMainWindow):
         row = self._row_for_result(result)
         if row is not None:
             if status == STATUS_COMPLETED:
+                row.file_path = result.get("filepath") or ""
                 size = result.get("filesize") or 0
                 row.set_status("Completed", "ok", f"{human_bytes(size)} · {self._quality_label()}")
                 self._record_history(result)
+                self._maybe_auto_open(row.file_path)
             elif status == STATUS_SKIPPED:
+                row.file_path = result.get("filepath") or ""
                 row.set_status("Skipped", "muted", "Already in your folder")
                 self._record_history(result)
+                self._maybe_auto_open(row.file_path)
             elif status == STATUS_FAILED:
                 row.set_status("Failed", "bad", (result.get("error") or "")[:120])
             else:
@@ -2030,6 +2244,7 @@ class MainWindow(QMainWindow):
 
         if failed and not cancelled:
             self._show_download_errors(summary)
+        self._toast(text, "ok" if completed and not failed else ("bad" if failed else "info"))
 
     def _show_download_errors(self, summary: Dict[str, Any]) -> None:
         headline, message, hint = failure_report(summary)
@@ -2082,6 +2297,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_intro_played", False):
             return
         self._intro_played = True
+        if not self._animations_enabled():
+            return
         central = self.centralWidget()
         if central is None:
             return

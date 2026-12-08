@@ -65,13 +65,37 @@ LIGHT = {
 
 THEMES = {"dark": DARK, "light": LIGHT}
 
+# Accent palettes: (primary, secondary). The rest of the palette is unchanged,
+# so switching accent recolours every gradient, focus ring and selection.
+ACCENTS = {
+    "violet": ("#7C5CFF", "#B44CF0"),
+    "blue": ("#2E7DFF", "#22B8F0"),
+    "emerald": ("#12B886", "#2FD3A0"),
+    "pink": ("#E6459B", "#FF6FB0"),
+    "amber": ("#E0891E", "#F4B53F"),
+}
+
+ACCENT_LABELS = {
+    "violet": "Violet",
+    "blue": "Ocean blue",
+    "emerald": "Emerald",
+    "pink": "Pink",
+    "amber": "Amber",
+}
+
 
 def tokens(theme: str | None = None) -> dict:
     """Return the colour tokens for ``theme`` (defaults to the active one)."""
     if theme is None:
         app = QApplication.instance()
         theme = app.property("ytdl_theme") if app else None
-    return THEMES.get(str(theme or "dark"), DARK)
+    data = dict(THEMES.get(str(theme or "dark"), DARK))
+    app = QApplication.instance()
+    accent = str(app.property("ytdl_accent") or "violet") if app else "violet"
+    primary, secondary = ACCENTS.get(accent, ACCENTS["violet"])
+    data["accent"] = primary
+    data["accent2"] = secondary
+    return data
 
 
 def current_theme() -> str:
@@ -226,6 +250,25 @@ QComboBox QAbstractItemView {
     selection-color: #FFFFFF;
     padding: 5px;
     outline: 0;
+}
+
+QSpinBox {
+    background: $input;
+    border: 1px solid $line;
+    border-radius: 11px;
+    padding: 6px 10px;
+    min-height: 20px;
+    color: $text;
+    selection-background-color: $accent;
+    selection-color: #FFFFFF;
+}
+QSpinBox:hover { border-color: $faint; }
+QSpinBox:focus { border-color: $accent; }
+QSpinBox:disabled { color: $faint; background: $card; }
+QSpinBox::up-button, QSpinBox::down-button {
+    width: 16px;
+    border: 0;
+    background: transparent;
 }
 
 QPushButton {
@@ -442,13 +485,18 @@ def build_palette(theme: str | None = None) -> QPalette:
     return palette
 
 
-def apply_theme(app: QApplication, theme: str | None = None) -> str:
+def apply_theme(app: QApplication, theme: str | None = None,
+                accent: str | None = None) -> str:
     """Apply ``theme`` application-wide and remember it for painted widgets."""
     name = str(theme or app.property("ytdl_theme") or "dark")
     if name not in THEMES:
         name = "dark"
+    accent_name = str(accent or app.property("ytdl_accent") or "violet")
+    if accent_name not in ACCENTS:
+        accent_name = "violet"
     app.setStyle("Fusion")
     app.setProperty("ytdl_theme", name)
+    app.setProperty("ytdl_accent", accent_name)
     app.setPalette(build_palette(name))
     app.setStyleSheet(stylesheet(name))
     return name

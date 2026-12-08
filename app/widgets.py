@@ -7,11 +7,14 @@ from typing import List, Optional
 from PySide6.QtCore import (
     Property,
     QEasingCurve,
+    QParallelAnimationGroup,
+    QPoint,
     QPointF,
     QPropertyAnimation,
     QRectF,
     QSize,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -24,12 +27,16 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QButtonGroup,
     QFrame,
+    QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -65,6 +72,158 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
         round(a.blue() + (b.blue() - a.blue()) * t),
         round(a.alpha() + (b.alpha() - a.alpha()) * t),
     )
+
+
+def stagger_reveal(widgets: List[QWidget], delay: int = 40, duration: int = 260) -> None:
+    """Fade a list of widgets in one after another for a smooth entrance."""
+    for index, widget in enumerate(widgets):
+        try:
+            if widget.graphicsEffect() is not None:
+                # A widget that already paints its own effect (a hover shadow)
+                # would lose it here, so leave those to animate themselves.
+                continue
+            effect = QGraphicsOpacityEffect(widget)
+            effect.setOpacity(0.0)
+            widget.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", widget)
+            anim.setDuration(duration)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+            def _clear(w=widget) -> None:
+                try:
+                    w.setGraphicsEffect(None)
+                except RuntimeError:
+                    pass
+
+            anim.finished.connect(_clear)
+            widget._reveal_anim = anim  # keep the animation alive
+
+            def _start(a=anim) -> None:
+                try:
+                    a.start()
+                except RuntimeError:
+                    pass
+
+            QTimer.singleShot(index * delay, _start)
+        except Exception:
+            continue
+
+
+class Toast(QFrame):
+    """A transient notification that slides in from the right and fades away."""
+
+    def __init__(self, parent: QWidget, text: str, kind: str = "info") -> None:
+        super().__init__(parent)
+        self._kind = kind
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 16, 10)
+        lay.setSpacing(10)
+        dot = QLabel("\u25cf")
+        dot.setStyleSheet(f"color:{self._color()}; font-size:12pt;")
+        lay.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setMaximumWidth(360)
+        label.setStyleSheet(f"color:{tokens()['text']}; font-weight:600;")
+        lay.addWidget(label, 1)
+        self.adjustSize()
+
+    def _color(self) -> str:
+        data = tokens()
+        return {"ok": data["success"], "bad": data["danger"]}.get(
+            self._kind, data["accent"]
+        )
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        data = tokens()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(0.6, 0.6, -0.6, -0.6)
+        painter.setPen(QPen(_c(self._color()), 1.2))
+        painter.setBrush(_c(data["card2"]))
+        painter.drawRoundedRect(rect, 12, 12)
+        painter.end()
+
+    def show_toast(self, animate: bool = True) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.setFixedWidth(min(max(self.sizeHint().width(), 240), 420))
+        self.adjustSize()
+        margin = 18
+        end_x = max(0, parent.width() - self.width() - margin)
+        end_y = margin
+        self.move(end_x + (150 if animate else 0), end_y)
+        self.raise_()
+        self.show()
+        if not animate:
+            QTimer.singleShot(3200, self.close)
+            return
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(0.0)
+        self.setGraphicsEffect(effect)
+        group = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(effect, b"opacity", self)
+        fade.setDuration(220)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        slide = QPropertyAnimation(self, b"pos", self)
+        slide.setDuration(260)
+        slide.setStartValue(QPoint(end_x + 150, end_y))
+        slide.setEndValue(QPoint(end_x, end_y))
+        slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        group.addAnimation(fade)
+        group.addAnimation(slide)
+        group.start()
+        self._group = group
+        QTimer.singleShot(3000, self._dismiss)
+
+    def _dismiss(self) -> None:
+        effect = self.graphicsEffect()
+        if not isinstance(effect, QGraphicsOpacityEffect):
+            self.close()
+            return
+        fade = QPropertyAnimation(effect, b"opacity", self)
+        fade.setDuration(220)
+        fade.setStartValue(effect.opacity())
+        fade.setEndValue(0.0)
+        fade.setEasingCurve(QEasingCurve.Type.InCubic)
+        fade.finished.connect(self.deleteLater)
+        fade.start()
+        self._fade = fade
+
+
+class SmoothScrollArea(QScrollArea):
+    """A scroll area that eases wheel scrolling instead of jumping."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._anim = QPropertyAnimation(self.verticalScrollBar(), b"value", self)
+        self._anim.setDuration(240)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        app = QApplication.instance()
+        if app is not None and app.property("ytdl_reduce_motion"):
+            super().wheelEvent(event)
+            return
+        bar = self.verticalScrollBar()
+        delta = event.angleDelta().y()
+        if bar.maximum() <= bar.minimum() or delta == 0:
+            super().wheelEvent(event)
+            return
+        target = max(bar.minimum(), min(bar.maximum(), bar.value() - delta))
+        self._anim.stop()
+        self._anim.setStartValue(bar.value())
+        self._anim.setEndValue(target)
+        self._anim.start()
+        event.accept()
 
 
 class LogoBadge(QLabel):
@@ -585,6 +744,32 @@ class DownloadRow(QFrame):
 
         self._state = "queued"
         self._on_open = False
+        self.file_path = ""
+
+        # A soft shadow that lifts the row on hover. Zero blur at rest keeps
+        # the list flat until the pointer is over it.
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setBlurRadius(0)
+        self._shadow.setOffset(0, 3)
+        self._shadow.setColor(QColor(0, 0, 0, 70 if current_theme() == "dark" else 24))
+        self.setGraphicsEffect(self._shadow)
+        self._lift = QPropertyAnimation(self._shadow, b"blurRadius", self)
+        self._lift.setDuration(200)
+        self._lift.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._lift.stop()
+        self._lift.setStartValue(self._shadow.blurRadius())
+        self._lift.setEndValue(22)
+        self._lift.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._lift.stop()
+        self._lift.setStartValue(self._shadow.blurRadius())
+        self._lift.setEndValue(0)
+        self._lift.start()
+        super().leaveEvent(event)
 
     def _on_action(self) -> None:
         if self._on_open:
@@ -628,13 +813,20 @@ class DownloadRow(QFrame):
             self.stats_label.setText(detail)
         if kind == "ok":
             self.bar.setValue(1000)
-            self.action._name = "folder"
-            self.action.setToolTip("Open the download folder")
+            self.action._name = "play"
+            self.action.setToolTip("Open the downloaded file")
             self._on_open = True
             self.action.update()
             self.action.setVisible(True)
         elif kind == "bad":
             self.action.setVisible(False)
+        elif kind == "muted":
+            self.action._name = "play" if self.file_path else "folder"
+            self.action.setToolTip("Open the downloaded file" if self.file_path
+                                   else "Open the download folder")
+            self._on_open = True
+            self.action.update()
+            self.action.setVisible(True)
         else:
             self.action.setVisible(True)
 
@@ -642,12 +834,23 @@ class DownloadRow(QFrame):
 class HistoryRow(QFrame):
     """One past download, with its size, quality and completion time."""
 
-    open_clicked = Signal()
+    open_file_clicked = Signal(str)
+    open_folder_clicked = Signal(str)
 
     def __init__(self, entry: dict, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.entry = entry
         self.setObjectName("RowCard")
+
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setBlurRadius(0)
+        self._shadow.setOffset(0, 3)
+        self._shadow.setColor(QColor(0, 0, 0, 70 if current_theme() == "dark" else 24))
+        self.setGraphicsEffect(self._shadow)
+        self._lift = QPropertyAnimation(self._shadow, b"blurRadius", self)
+        self._lift.setDuration(200)
+        self._lift.setEasingCurve(QEasingCurve.Type.OutCubic)
+
         lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(12)
@@ -675,9 +878,28 @@ class HistoryRow(QFrame):
         when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(when, 0)
 
-        open_btn = IconButton("folder", "Open the folder", 32, 16)
-        open_btn.clicked.connect(self.open_clicked.emit)
-        lay.addWidget(open_btn, 0)
+        path = str(entry.get("path") or "")
+        play_btn = IconButton("play", "Open the downloaded file", 32, 16)
+        play_btn.clicked.connect(lambda: self.open_file_clicked.emit(path))
+        lay.addWidget(play_btn, 0)
+
+        folder_btn = IconButton("folder", "Open the folder", 32, 16)
+        folder_btn.clicked.connect(lambda: self.open_folder_clicked.emit(path))
+        lay.addWidget(folder_btn, 0)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._lift.stop()
+        self._lift.setStartValue(self._shadow.blurRadius())
+        self._lift.setEndValue(22)
+        self._lift.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._lift.stop()
+        self._lift.setStartValue(self._shadow.blurRadius())
+        self._lift.setEndValue(0)
+        self._lift.start()
+        super().leaveEvent(event)
 
 
 class SearchInput(QLineEdit):

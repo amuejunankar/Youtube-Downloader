@@ -27,6 +27,10 @@ DEFAULTS: Dict[str, Any] = {
     "embed_thumbnail": False,
     "embed_metadata": True,
     "theme": "dark",              # dark | light | system
+    "accent": "violet",            # violet | blue | emerald | pink | amber
+    "reduce_motion": False,        # skip the slide/fade animations
+    "auto_open_file": False,       # play a finished download in the default app
+    "auto_open_folder": False,     # open the output folder when a batch ends
     "show_notifications": True,
     "write_subs": False,
     "audio_format": "mp3",
